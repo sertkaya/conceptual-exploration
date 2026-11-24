@@ -18,6 +18,8 @@
 \usepackage[hidelinks]{hyperref}
 
 \newtheorem{proposition}{Proposition}
+\newtheorem{lemma}[proposition]{Lemma}
+\newtheorem{corollary}[proposition]{Corollary}
 \theoremstyle{definition}
 \newtheorem{definition}{Definition}
 \theoremstyle{remark}
@@ -90,16 +92,20 @@ Algorithm~\ref{alg:exploration} summarizes the loop; the notation is explained i
 \Loop
   \State $C \gets P^{\diamond} \setminus P$ \Comment{context closure, Section~\ref{sec:partial}}
   \If{$C = \emptyset$} \State $P \gets$ next $\cl$-closed set after $P$; \textbf{continue} \EndIf
+  \If{$P \to C$ is known false} \Comment{Section~\ref{sec:undecided}}
+    \State add a derived witness for each $c \in C$ with $P \to c$ known false; if there is one, \textbf{continue} with the same $P$
+    \State $C \gets \{c\}$ for the first $c \in C$
+  \EndIf
   \State ask the expert about $P \to C$
   \If{the answer is an object $g$ refuting $P \to C$}
     \State add $g$ and its images under $\Phi$, completed with $\mathcal{T}$; \textbf{continue} with the same $P$
   \ElsIf{the answer is ``accept''}
     \State add $P \to C$ and its images to $\cl$ (and to $\mathcal{T}$ if the expert decided it)
   \Else \Comment{undecided: proved part $D \subseteq C$, partial object, flag}
-    \State add the partial object; add $P \to D$ to $\cl$ and $\mathcal{T}$
-    \State add $P \to C \setminus D$ to $\cl$ only (unconfirmed), or reject it
+    \State add the partial object; add $P \to D$ to $\cl$ and $\mathcal{T}$; $R \gets C \setminus \mathcal{T}(P \cup D)$
+    \State add $P \to R$ to $\cl$ only (unconfirmed), or reject it
   \EndIf
-  \If{an object violates an implication of $\cl \setminus \mathcal{T}$} \State \textbf{stop} and resume (Section~\ref{sec:rounds}) \EndIf
+  \If{an object or a rejected implication refutes an implication of $\cl \setminus \mathcal{T}$} \State \textbf{stop} and resume (Section~\ref{sec:rounds}) \EndIf
   \State $P \gets$ next $\cl$-closed set after $P$ (or stop if there is none)
 \EndLoop
 \end{algorithmic}
@@ -125,9 +131,73 @@ Every object is \emph{completed} with the \emph{trusted} implications $\mathcal{
 \]
 the second step repeated until nothing changes. If the closure of the positive side meets the negative side, the object contradicts a trusted implication, and the program stops with an error: such an object can only come from a faulty expert. Objects are completed when they are added, and all objects are brought up to date whenever new trusted implications are accepted. Completion is what eventually fills in some unknown entries of partial rows.
 
-\subsection{Background knowledge}
+\subsection{Background knowledge}\label{sec:bgknowledge}
 
 Background implications are given before the exploration starts, as in the book. They take part in the closure of premises and in the completion of objects, and they are reported with the source \code{background}. Without the features of the next subsections, the accepted implications form the canonical basis of the context relative to the background implications.
+
+The rest of this subsection describes a general way to obtain background implications from known implications between a larger set of attributes, possibly through attributes that are not explored. Section~\ref{sec:background} applies it to laws, with the instances of the inference rules of equational reasoning as the known implications.
+
+\paragraph{Known implications.}
+Let the explored attributes~$M$ be part of a larger, possibly infinite, set~$U$ of attributes, all of which make sense for every object of the domain. For $P \subseteq U$ and $u \in U$, write $P \models u$ if every object of the domain that has all attributes of~$P$ has~$u$. Let $\mathcal{R}$ be a set of implications $A \to u$, each with a finite premise $A \subseteq U$ and a single conclusion $u \in U$, that hold in the domain: $A \models u$. For $X \subseteq U$, let $\mathcal{R}|X$ be the set of the implications of~$\mathcal{R}$ whose premises and conclusion all lie in~$X$, and for $P \subseteq X$, let $\mathrm{cl}_X(P)$ be the least subset of~$X$ that contains~$P$ and the conclusion of every implication of~$\mathcal{R}|X$ whose premises it contains. Equivalently, $\mathrm{cl}_X(P)$ consists of the attributes that have a derivation from~$P$, a finite sequence of attributes each of which is in~$P$ or the conclusion of an implication of~$\mathcal{R}|X$ whose premises precede it. The implication set~$\mathcal{R}$ is \emph{complete} if $\mathrm{cl}_U(P)$ contains every $u$ with $P \models u$, for every finite $P \subseteq U$.
+
+\begin{definition}
+For $M \subseteq X \subseteq U$ and $P \subseteq M$, let $\sigma_X(P) = \mathrm{cl}_X(P) \cap M$.
+\end{definition}
+
+\begin{proposition}\label{prop:trace}
+Let $M \subseteq X \subseteq Y \subseteq U$.
+\begin{enumerate}
+  \item $\sigma_X$ is a closure operator on~$M$, whose closed sets are the sets $C \cap M$ for the sets $C \subseteq X$ closed under~$\mathcal{R}|X$.
+  \item For every $P \subseteq M$, $\sigma_X(P) \subseteq \sigma_Y(P) \subseteq \{\, m \in M : P \models m \,\}$.
+  \item If $\mathcal{R}$ is complete and $U$ is the union of a chain $X_1 \subseteq X_2 \subseteq \cdots$ of sets containing~$M$, then for every finite $P \subseteq M$ and every $m \in M$ with $P \models m$, $m \in \sigma_{X_k}(P)$ for some~$k$.
+\end{enumerate}
+\end{proposition}
+
+\begin{proof}
+(1) Since $P \subseteq M \subseteq X$, $\sigma_X$ is extensive, and it is monotone since $\mathrm{cl}_X$ is. It is idempotent: $\sigma_X(\sigma_X(P)) \subseteq \mathrm{cl}_X(\mathrm{cl}_X(P)) \cap M = \sigma_X(P)$. A $\sigma_X$-closed set $Q$ is $\mathrm{cl}_X(Q) \cap M$; conversely, if $C$ is closed under $\mathcal{R}|X$, then $\sigma_X(C \cap M) \subseteq \mathrm{cl}_X(C) \cap M = C \cap M$.
+(2) Every implication of $\mathcal{R}|X$ is in $\mathcal{R}|Y$, so $\mathrm{cl}_Y(P) \cap X$ is closed under $\mathcal{R}|X$ and contains $\mathrm{cl}_X(P)$. The second inclusion holds since the implications of~$\mathcal{R}$ hold in the domain.
+(3) By completeness, $m$ has a derivation from~$P$ with implications of~$\mathcal{R}$. It involves finitely many attributes, which all lie in some~$X_k$, and then all its implications are in~$\mathcal{R}|X_k$.
+\end{proof}
+
+Every implication $P \to \sigma_X(P)$ thus holds in the domain, and a larger~$X$ gives more of them, at the cost of computing with $\mathcal{R}|X$. In the terms of formal concept analysis, $\sigma_X$ is the closure operator of the implications of the context whose intents are the sets closed under $\mathcal{R}|X$, restricted to the attributes in~$M$; it entails more than the implications of $\mathcal{R}|M$ alone, since derivations may pass through attributes of $X \setminus M$.
+
+\paragraph{Transient attributes.}
+Let $M \subseteq N \subseteq T \subseteq U$, where $\mathcal{R}|N$ can be computed in advance but $\mathcal{R}|T$ is too large to be. Some derivations through $T \setminus N$ can still be followed, starting from what has been derived in~$N$.
+
+\begin{definition}
+A \emph{transient path} from a set $D \subseteq N$ is a sequence $t_1, \dots, t_k \in T \setminus N$, $k \ge 1$, followed by $t \in N$, together with implications $A_0 \to t_1$, $A_1 \cup \{t_1\} \to t_2$, \dots, $A_k \cup \{t_k\} \to t$ of~$\mathcal{R}|T$, where $A_0, \dots, A_k \subseteq D$. Its \emph{result} is~$t$, and it gives the implication $A_0 \cup \dots \cup A_k \to t$ over~$N$. Let $\Pi_{N,T}$ be the set of the implications given by transient paths, and, for $P \subseteq N$, let $\mathrm{cl}_{N,T}(P)$ be the least subset of~$N$ that contains~$P$ and is closed under $\mathcal{R}|N \cup \Pi_{N,T}$. For $P \subseteq M$, let $\sigma_{N,T}(P) = \mathrm{cl}_{N,T}(P) \cap M$.
+\end{definition}
+
+A derivation through a transient path leaves~$N$ once, uses each attribute outside~$N$ once, as the premise of the next step, and takes all other premises from~$N$. The set $\mathrm{cl}_{N,T}(P)$ is the least subset of~$N$ containing~$P$ that is closed under $\mathcal{R}|N$ and contains the result of every transient path from itself; it can therefore be computed by alternating closure under~$\mathcal{R}|N$ with a search for transient paths from what has been derived, without $\mathcal{R}|T$ being computed. The search may be restricted, for instance in the implications allowed at each step:
+
+\begin{proposition}\label{prop:transient-general}
+Let $M \subseteq N \subseteq T \subseteq U$, let $\Pi$ be a set of implications over~$N$ each of which has a derivation from its premise with implications of~$\mathcal{R}|T$ (such as any $\Pi \subseteq \Pi_{N,T}$), and let $\sigma'(P)$ be the closure of $P \subseteq M$ under $\mathcal{R}|N \cup \Pi$, intersected with~$M$. Then $\sigma'$ is a closure operator on~$M$ and
+\[
+  \sigma_N(P) \;\subseteq\; \sigma'(P) \;\subseteq\; \sigma_T(P) \qquad \text{for every } P \subseteq M.
+\]
+In particular, $\sigma_N \subseteq \sigma_{N,T} \subseteq \sigma_T$, and $\sigma_{N,N} = \sigma_N$.
+\end{proposition}
+
+\begin{proof}
+$\sigma'$ is a closure operator as in Proposition~\ref{prop:trace}, and the first inclusion holds since $\mathcal{R}|N \subseteq \mathcal{R}|N \cup \Pi$. For the second, $\mathrm{cl}_T(P) \cap N$ is closed under $\mathcal{R}|N$, and under every implication $A \to t$ of~$\Pi$: if it contains~$A$, then $\mathrm{cl}_T(P)$ contains the derivation of~$t$ from~$A$, and $t \in N$. For $N = T$ there is no transient path.
+\end{proof}
+
+The second inclusion is strict in general: a derivation with $\mathcal{R}|T$ may leave~$N$ several times, combine two attributes outside~$N$ in one implication, or use one twice, and a transient path does none of these. Transient attributes thus trade completeness for cost: $\sigma_T$ requires the implications of $\mathcal{R}|T$, whereas transient paths start only from attributes already derived and keep only those of~$N$.
+
+\paragraph{From a closure operator to background implications.}
+Let $\sigma$ be any of these closure operators on~$M$; every implication $P \to \sigma(P)$ holds in the domain. The background implications are computed from~$\sigma$ in one of two ways:
+\begin{itemize}
+  \item With a \emph{premise size} $K \ge 1$, the background $B_K$ starts with $\emptyset \to \sigma(\emptyset)$, and the sets $P \subseteq M \setminus \sigma(\emptyset)$ with $|P| \le K$ are considered by increasing size, $P \to \sigma(P) \setminus P$ being added unless the implications added so far entail it. The Horn closure under~$B_K$ coincides with~$\sigma$ on sets of at most $K$ attributes, and is contained in~$\sigma$ on larger sets, possibly strictly: attributes that more than $K$ attributes give only jointly are missed.
+  \item With $K = 0$, the background $B_0$ is the canonical basis of~$\sigma$, computed with NextClosure. The Horn closure under~$B_0$ is~$\sigma$, but NextClosure visits every $\sigma$-closed set.
+\end{itemize}
+
+\begin{corollary}\label{cor:transient}
+Let $M \subseteq N \subseteq T \subseteq U$ and $K \ge 0$. Every implication of the background~$B_K$ computed from~$\sigma_{N,T}$, or from any~$\sigma'$ as in Proposition~\ref{prop:transient-general}, is entailed by the background~$B_K$ computed from~$\sigma_T$. If the former entails every implication between attributes of~$M$ that holds in the domain, the two backgrounds are therefore equivalent.
+\end{corollary}
+
+\begin{proof}
+An implication $P \to Q$ of the first background satisfies $Q \subseteq \sigma'(P) \subseteq \sigma_T(P)$, and $|P| \le K$ unless $K = 0$. In either case, the Horn closure of~$P$ under the second background contains $\sigma_T(P) \supseteq Q$. The second claim follows since both backgrounds hold in the domain.
+\end{proof}
 
 \subsection{Symmetries}\label{sec:symmetry}
 
@@ -153,20 +223,27 @@ An expert reports that it has not decided a question it accepts through \code{is
 \begin{itemize}
   \item a set $D \subseteq C$ of conclusion attributes it did prove: $P \to D$ is accepted as confirmed;
   \item optionally a partial object, which must not refute $P \to C$ and is added to the context (its unknown entries may be filled later by completion);
-  \item a flag telling what to do with the rest $P \to C \setminus D$: it is accepted as \emph{unconfirmed} if the expert knows nothing against it, or \emph{rejected} if the expert knows it to be false without knowing which attribute fails.
+  \item a flag, \code{rejected}, telling what to do with the rest $P \to R$, where $R$ consists of the attributes of $C$ that do not follow from $P \cup D$ by the trusted implications (those that do are proved with $D$): it is accepted as \emph{unconfirmed} if the expert knows nothing against it (or, in the other mode below, rejected tentatively), or \emph{rejected} if the expert knows it to be false without knowing which attribute fails.
 \end{itemize}
+An expert that knows a single attribute $c$ to fail returns a counterexample instead, if need be the partial object with the row $(P, \{c\})$. The partial object of an \code{Undecided} answer, with what was proved, may show the rest false, as defined next, although the question was not. The attributes of the rest that an object then refutes, or that are known false on their own, are settled as before a question; the others, which the expert knows nothing against, are accepted as unconfirmed, together if they contradict nothing together and one by one otherwise. Nothing is asked again. Besides its answers, an expert may give objects it has come to know along the way, such as the other candidates of a search, through \code{new\_objects()}; they are added to the context once the answer has been applied, and an object given again merges into the one given before.
 
 \paragraph{Trusted and untrusted implications.}
-Unconfirmed implications take part in the closure that generates the premises: they steer the enumeration as accepted implications do. They are, however, not used to complete objects, since they may be false and would then write false values into rows. Every object added later is checked against them; an object violating an unconfirmed implication refutes it.
+Unconfirmed implications take part in the closure that generates the premises: they steer the enumeration as accepted implications do. They are, however, not used to complete objects, since they may be false and would then write false values into rows. Each unconfirmed implication, together with its images if they are added and with the trusted implications, must not contradict an object, that is, give it an attribute it lacks, nor entail a rejected implication; an object or a rejected implication it contradicts refutes it. This is checked whenever an object, a trusted implication or a rejected implication comes in, since a trusted implication may make an unconfirmed one contradict a partial object it did not contradict before. Unconfirmed implications that contradict an object or a rejected implication only together are allowed: one of them is false, but which is not known. They are reported as \emph{joint conflicts}: for each partial object or rejected implication that all implications contradict together, the unconfirmed implications are dropped one at a time, in the order they were accepted, as long as the others still contradict it, which leaves a minimal set. (A complete object contradicted by the implications together is refuted by one of them, since it is closed under the trusted implications.)
+
+\paragraph{Rejecting tentatively.}
+Accepting an undecided implication as unconfirmed lets it steer the enumeration: no question is asked whose premise it would close further. The other mode (\code{undecided="reject"}) takes it to be false instead, which asks more questions but steers by nothing that is not known. For each attribute $r$ of the undecided rest $R$, a \emph{tentative object} with the row $(P, \{r\})$, completed with $\mathcal{T}$, joins the context. It takes part in the context closure, so that $r$ leaves the conclusions of the premises it has, but in nothing that needs facts: it is not mapped by the symmetries, shows no question false, refutes no unconfirmed implication, and is left out of the saved contexts; the implications it stands for are listed as open. No unconfirmed implication is accepted in this mode. If the trusted implications come to entail $P \to r$, the tentative object is refuted. Without symmetries this cannot happen, since the enumeration is past $P$ when the implication is added; an image of a later implication may entail it, though.
+
+\paragraph{Questions known false.}
+A question $P \to C$ is \emph{known false} if, together with its images under the symmetries and with the trusted implications, it contradicts an object or entails a rejected implication. The images count whether or not they are added to the theory, since an implication with a false image is false itself. A question known false is not asked. Each attribute $c \in C$ for which $P \to c$ is known false gets a \emph{derived witness} with the row $(P, \{c\})$, which takes $c$ out of $P^{\diamond}$. If there is none, the attributes of $C$ contradict only together; this happens when completion leaves them unknown in a partial object, as with an object lacking $d$, unknown on $b_1$ and $b_2$, and a trusted $b_1 b_2 \to d$. The expert is then asked about $P \to c$ for the first $c \in C$ alone. No question entailing a preimage of a rejected implication is asked either: mapping such a question with its images and the trusted implications shows that they entail the rejected implication itself. A confirmed implication therefore never contradicts the objects or the rejected implications.
 
 \paragraph{Rejected implications.}
-A rejected implication is not accepted, and the enumeration continues with the next closed set as if the context had no question about $P$. The theory remains sound. It may, however, be incomplete at $P$: the expert knows that $P \to C \setminus D$ fails as a whole, but some of the attributes of $C \setminus D$ may still follow from $P$. Rejected implications are listed separately in the results. If the rest has a single attribute $c$, though, it is not rejected: some object has the attributes of $P$, and those of $D$, which $P$ implies, and lacks $c$, and nothing else is known about it. Such a \emph{witness} is a counterexample, if a partial one, and it joins the context with the row $(P \cup D, \{c\})$; in the results, witnesses are named \code{W}$k$.
+A rejected implication is not accepted, and the enumeration continues with the next closed set as if the context had no question about $P$. The theory remains sound. It may, however, be incomplete at $P$: the expert knows that $P \to R$ fails as a whole, but some of the attributes of $R$ may still follow from $P$. Rejected implications are listed separately in the results. If the rest has a single attribute $c$, though, it is not rejected: some object has the attributes of $P$, and those of $D$, which $P$ implies, and lacks $c$, and nothing else is known about it. Such a \emph{witness} is a counterexample, if a partial one, and it joins the context with the row $(P \cup D, \{c\})$; in the results, witnesses are named \code{W}$k$.
 
-A rejected implication is a fact, which no row can express: it says that some attribute of $C \setminus D$ fails, but not which. It is used as a constraint instead. An unconfirmed implication that, together with the theory and with its images under the symmetries if they are added, would entail a rejected implication is not accepted; it is reported as \emph{conflicting}, together with the rejected implication. A rejected implication is never entailed when it is recorded, since its premise is closed under the theory; it can become entailed only by a later unconfirmed implication, through its images or in a later round (Section~\ref{sec:rounds}), so that this check suffices.
+A rejected implication is a fact, which no row can express: it says that some attribute of $R$ fails, but not which. It is used as a constraint instead: questions entailing it are known false, and an unconfirmed implication entailing it with the trusted implications is refuted. A rejected implication is never entailed when it is recorded, since its premise is closed under the theory.
 
 \subsection{Resuming after a refuted unconfirmed implication}\label{sec:rounds}
 
-When an object refutes an unconfirmed implication $P \to C$, all closed sets enumerated after $P$ were computed with a false implication, and the enumeration from $P$ on cannot be trusted. The exploration then stops and is resumed (\code{explore\_in\_rounds}): a new round starts with
+When an object or a rejected implication refutes an unconfirmed implication $P \to C$, all closed sets enumerated after $P$ were computed with a false implication, and the enumeration from $P$ on cannot be trusted. If several are refuted at once, $P \to C$ is the one accepted first. A refuted tentative object, added at the question about $P$, is treated the same way, and so are the tentative objects added after it. The exploration then stops and is resumed (\code{explore\_in\_rounds}): a new round starts with
 \begin{itemize}
   \item the implications accepted before $P \to C$, whatever their source;
   \item the \emph{confirmed} implications accepted after it, which are true whatever steered the enumeration to them;
@@ -181,7 +258,7 @@ and resumes NextClosure at $P$. Since NextClosure can continue from any set, and
   \item \textbf{Continuing after an acceptance.} After $P \to C$ is accepted, the next closed set is computed from $P$ under the extended theory. NextClosure reuses the step that produced $P$: the closure of $P$ under the new theory is the next closed set if it adds no attribute lectically smaller than the one just added.
   \item \textbf{Rows of counterexamples.} With \code{evaluate\_all}, the expert is given all attributes and returns the full row of a counterexample, not only its values on the question's attributes. The equational-theories exploration always does this.
   \item \textbf{Bit sets.} Attribute sets, rows and implications are stored as bit masks, and distinct rows are stored once with the objects sharing them; the context closure and the implication closure (a variant of Wild's algorithm) are integer operations.
-  \item \textbf{Reading the result.} For display, \code{simplified\_rules} simplifies the accepted implications into \emph{rules}: each premise is cut to the attributes the rest of it does not entail, and each conclusion to the attributes that do not follow from the premise by way of the background, the other rules and all their images. A rule left with no conclusion follows from the others and is dropped, so that the rules are also reduced: none of them follows from the others together with the background and the symmetries. The rules thus form a basis of the theory relative to the background and the symmetries, though not in general its canonical basis, nor one with as few implications as possible. A premise that entails every attribute is shown as concluding \emph{everything}. The rules, read together with the background and the symmetries, entail exactly what the accepted implications do.
+  \item \textbf{Reading the result.} For display, \code{simplified\_implications} simplifies the accepted implications, using only the \emph{trusted} implications: the background, the confirmed implications and their images. Each premise is cut to the attributes the rest of it does not entail by them. The conclusion of a simplified confirmed implication starts as everything its premise entails by them, that of a simplified unconfirmed implication as what the implication adds to this, and each conclusion is cut to the attributes that do not follow from the premise by way of the background, the other simplified confirmed implications and all their images. A simplified implication left with no conclusion follows from these and is dropped. The simplified confirmed implications are thus reduced, none of them following from the others together with the background and the symmetries, and they form a basis of the trusted implications relative to the background and the symmetries, though not in general its canonical basis, nor one with as few implications as possible. A simplified unconfirmed implication is never cut by another unconfirmed one, so that each states one step that is not proved: no attribute of its conclusion follows from its premise by the trusted implications, and two open steps are not merged into one; it may, however, follow from other unconfirmed ones. A premise that entails every attribute is shown as concluding \emph{everything}. The simplified implications, read together with the background and the symmetries, entail exactly what the accepted implications do.
 \end{itemize}
 
 %======================================================================
@@ -214,22 +291,79 @@ When every object satisfies associativity (option \code{-{}-axiom}, which adds t
 
 \subsection{Background implications from bounded equational reasoning}\label{sec:background}
 
-For laws in a single variable, the library can derive background implications syntactically. A derivation uses three rules:
-\begin{enumerate}
-  \item multiply both sides by the same term from the same side: from $s = t$ derive $u * s = u * t$ and $s * u = t * u$;
-  \item substitute a term for the variable: from $s = t$ derive $s[x := u] = t[x := u]$;
-  \item replace one occurrence of a subterm by an equal one: from $a = b$ and an equation $e$ derive $e$ with one occurrence of $a$ replaced by $b$ (or vice versa). This includes symmetry and transitivity.
-\end{enumerate}
-\tocheck{These rules are complete for one-variable equational logic}{every equational consequence of one-variable laws should be derivable as a chain of replacements of instances $u[x := v] \to w[x := v]$ of premise laws inside contexts, which rules~2, 1 and~3 provide in this order; this argument has not been written out in full.}, but derivations may pass through arbitrarily large equations. Derivations are therefore bounded by an \emph{order} $N$: all equations they pass through have order at most $N$. Within this bound, all rule instances are computed once, as Horn clauses between numbered equations, and the laws a set of laws derives are obtained by forward chaining.
+For laws in a single variable, background implications can be derived syntactically, by equational reasoning restricted to equations of bounded size. This is an instance of the scheme of Section~\ref{sec:bgknowledge}: the attributes~$U$ are the equations in one variable, the domain is that of all magmas, the known implications~$\mathcal{R}$ are the instances of the inference rules of equational reasoning, and the sets $M \subseteq N \subseteq T$ are the explored laws, the equations of order at most~$n$, and those of order at most~$n'$.
 
-A \emph{transient order} $N' > N$ admits derivations of one more shape: a derived equation is multiplied or substituted into once, giving an equation of order at most $N'$, and both sides of it are then rewritten independently with the derived equations, each rewrite replacing a side of a derived equation by the other side when that is no larger. Every pair of terms reached from the two sides that forms an equation of order at most $N$ is derived. For example, substituting $x * x$ for $x$ in $x * x = ((x * x) * x) * x$ gives an equation of order~10, which $x = (x * x) * (x * x)$ rewrites to $x = (x * (x * x)) * (x * x)$, of order~4. Such steps alternate with the forward chaining until nothing new is derived.
+\paragraph{Terms and equations.}
+Let $\mathrm{Tm}$ be the set of terms built from a single variable $x$ with the binary operation~$*$, and let $|t|$ be the number of operations in a term~$t$. An \emph{equation} is an unordered pair of terms, written $s \approx t$; it is \emph{trivial} if $s = t$, and its \emph{order} is $|s| + |t|$. A law in the variable~$x$ is thus an equation, the order of its sides being immaterial. We write $\mathcal{E}_n$ for the finite set of equations of order at most~$n$, $C[\,\cdot\,]$ for a context, that is, a term with one hole, and $t[u/x]$ for the term obtained from~$t$ by substituting $u$ for every occurrence of~$x$. For a set $P$ of equations, $P \models e$ means that every magma satisfying the laws of~$P$ satisfies~$e$.
 
-The derivation closure $\sigma$ is a closure operator on sets of laws, and the background implications are computed from it in one of two ways:
+\paragraph{Inference rules.}
+Derivations use four inference rules, for all $s, t, u, a, b \in \mathrm{Tm}$:
 \begin{itemize}
-  \item with a \emph{premise size} $K$ (default $2$), every set $P$ of at most $K$ laws yields $P \to \sigma(P) \setminus P$, unless the implications kept so far entail it. The result is sound but may miss implications that need larger premises;
-  \item with premise size $0$, the canonical basis of $\sigma$ is computed with NextClosure, which visits every $\sigma$-closed set and is much slower.
+  \item[(E)] \emph{reflexivity}: infer $t \approx t$ from no premise;
+  \item[(M)] \emph{multiplication}: from $s \approx t$ infer $u * s \approx u * t$ and $s * u \approx t * u$;
+  \item[(S)] \emph{substitution}: from $s \approx t$ infer $s[u/x] \approx t[u/x]$;
+  \item[(R)] \emph{replacement}: from $a \approx b$ and an equation~$e$ infer the equation obtained from~$e$ by replacing one occurrence of~$a$, in either side, by~$b$.
 \end{itemize}
-In both cases the background is sound: every background implication is valid in all magmas. Laws with several variables are not supported, since rule~2 would then have to rename variables apart and identify laws up to renaming.
+Since equations are unordered, (R) may replace either side of $a \approx b$ by the other, and it subsumes transitivity: from $a \approx b$ and $a \approx c$ it infers $b \approx c$. An \emph{instance} of an inference rule, given by its premises and its conclusion, is an implication in the sense of Section~\ref{sec:bgknowledge}. All four inference rules are sound: a magma that satisfies the premises of an instance satisfies its conclusion. Let $\mathcal{R}$ be the set of their instances.
+
+\begin{definition}
+For $n \ge 0$ and $P \subseteq \mathcal{E}_n$, let $D_n(P) = \mathrm{cl}_{\mathcal{E}_n}(P)$ be the set of equations \emph{derivable from~$P$ within order~$n$}: the least subset of~$\mathcal{E}_n$ that contains~$P$ and the conclusion of every instance in $\mathcal{R}|\mathcal{E}_n$ whose premises it contains.
+\end{definition}
+
+$D_n(P)$ contains every trivial equation of~$\mathcal{E}_n$, by~(E). The set $\mathcal{R}|\mathcal{E}_n$ is finite. The implementation computes once the set $I_n$ of its instances of (M), (S) and~(R) whose premises and conclusion are non-trivial, as Horn clauses with one or two premises over the numbered equations of~$\mathcal{E}_n$, and computes the non-trivial equations of $D_n(P)$ by forward chaining with~$I_n$. Leaving out trivial equations loses nothing:
+
+\begin{lemma}\label{lem:trivial}
+For $P \subseteq \mathcal{E}_n$, the non-trivial equations of $D_n(P)$ are exactly those derivable from the non-trivial equations of~$P$ with the instances in~$I_n$.
+\end{lemma}
+
+\begin{proof}
+A trivial equation $u \approx u$ yields only trivial equations by (M) and~(S), and, as the first premise of~(R), only its second premise. As the second premise of~(R), with a non-trivial first premise $a \approx b$, it yields $C[b] \approx C[a]$, where $u = C[a]$. The same equation follows from $a \approx b$ by one application of~(M) for each level of the context~$C$, through the equations $C'[a] \approx C'[b]$ for the subcontexts~$C'$ of~$C$. These are non-trivial, since $a \ne b$, and their order does not exceed that of $C[a] \approx C[b]$. By induction on derivations, trivial equations, which only~(E) and these steps produce, can therefore be eliminated without leaving~$\mathcal{E}_n$.
+\end{proof}
+
+\begin{proposition}\label{prop:bounded}
+Let $P \subseteq \mathcal{E}_n$ and $n \le n'$. Then
+\[
+  D_n(P) \;\subseteq\; D_{n'}(P) \cap \mathcal{E}_n \;\subseteq\; \{\, e \in \mathcal{E}_n : P \models e \,\},
+\]
+and every $e \in \mathcal{E}_n$ with $P \models e$ belongs to $D_{n'}(P)$ for some $n' \ge n$.
+\end{proposition}
+
+\begin{proof}
+The inclusions are those of Proposition~\ref{prop:trace}, with $M = X = \mathcal{E}_n$ and $Y = \mathcal{E}_{n'}$. The sets~$\mathcal{E}_{n'}$ form a chain whose union is~$U$, so by the same proposition it remains to show that $\mathcal{R}$ is complete. Let $P \models s \approx t$. By Birkhoff's completeness theorem~\cite[Chapter~3]{BN98}, there is a chain of terms $s = t_0, t_1, \dots, t_k = t$ in which each $t_i$ is obtained from $t_{i-1}$ by replacing a subterm $l\theta$ by~$r\theta$, for a law $l \approx r$ of~$P$, used in either direction, and a substitution~$\theta$. Mapping every variable to~$x$ turns it into such a chain of terms of~$\mathrm{Tm}$, with substitutions $x \mapsto w_i$, since $s$ and~$t$ contain no other variable. (E) gives $s \approx t_0$. For the $i$-th step, (S)~gives $l[w_i/x] \approx r[w_i/x]$ from $l \approx r$, and (M), applied once for each level of the context of the replaced subterm, gives $t_{i-1} \approx t_i$. Then (R), replacing the side $t_{i-1}$ of $s \approx t_{i-1}$ by~$t_i$, gives $s \approx t_i$.
+\end{proof}
+
+The implication set~$\mathcal{R}$ is thus complete for one-variable laws, but a derivation may have to pass through equations of much higher order than its premises and its conclusion, so that $D_n$ is incomplete for every fixed~$n$. Raising~$n$ is expensive: the number of terms with $k$ operations is the Catalan number~$C_k$, and $\mathcal{E}_n$ has 30 non-trivial equations for $n = 4$, 1,023 for $n = 7$ and 41,217 for $n = 10$, with correspondingly many instances.
+
+\paragraph{Transient order.}
+A second bound $n' \ge n$, the \emph{transient order}, admits transient paths through $T \setminus N = \mathcal{E}_{n'} \setminus \mathcal{E}_n$ of one particular shape.
+
+\begin{definition}
+Let $D \subseteq \mathcal{E}_n$ be a set of non-trivial equations. For terms $u, v \in \mathrm{Tm}$, write $u \to_D v$ if $v$ is obtained from~$u$ by replacing one occurrence of a subterm~$a$ by~$b$, where $a \approx b \in D$ and $|b| \le |a|$. A \emph{transient step} from~$D$ takes an equation $e \in D$ and an instance of (M) or~(S) with premise~$e$ whose conclusion $s' \approx t'$ has order greater than~$n$ and at most~$n'$, and yields every non-trivial equation $s'' \approx t'' \in \mathcal{E}_n$ with $s' \to_D^* s''$ and $t' \to_D^* t''$. For $P \subseteq \mathcal{E}_n$, $D_{n,n'}(P)$ is the least subset of~$\mathcal{E}_n$ that contains~$D_n(P)$ and is closed under~$\mathcal{R}|\mathcal{E}_n$ and under transient steps from itself.
+\end{definition}
+
+In particular, $D_{n,n} = D_n$. The equation $s' \approx t'$ and the equations between it and the result are not kept: they are never premises of later steps, nor used for rewriting. Since transient steps depend on what has been derived, they are not instantiated in advance; the implementation alternates forward chaining with transient steps from all equations derived so far, until neither adds an equation. It explores at most 5,000 terms from each side, which can only remove conclusions; the closure operators below disregard this bound. For example, substituting $x * x$ for~$x$ in $x * x \approx ((x * x) * x) * x$ gives an equation of order~10, which $x \approx (x * x) * (x * x)$ rewrites to $x \approx (x * (x * x)) * (x * x)$, of order~4.
+
+\begin{proposition}\label{prop:transient}
+For $P \subseteq \mathcal{E}_n$ and $n \le n'$,
+\[
+  D_n(P) \;\subseteq\; D_{n,n'}(P) \;\subseteq\; D_{n'}(P) \cap \mathcal{E}_n.
+\]
+\end{proposition}
+
+\begin{proof}
+A transient step from~$D$ is a derivation of its result from~$D$ with instances in~$\mathcal{R}|\mathcal{E}_{n'}$. The instance of (M) or~(S) that gives $s' \approx t'$ from $e \in D$ is one. A rewrite $u \to_D v$ in a side of an equation $u \approx w$ is an instance of~(R) with premises $a \approx b \in D$ and $u \approx w$ and conclusion $v \approx w$, whose order does not exceed that of $u \approx w$, since $|b| \le |a|$; rewriting $s'$ to~$s''$ and then $t'$ to~$t''$ thus stays within~$\mathcal{E}_{n'}$. Each transient step therefore gives an implication over~$\mathcal{E}_n$ as in Proposition~\ref{prop:transient-general}, with $N = \mathcal{E}_n$ and $T = \mathcal{E}_{n'}$, which gives the inclusions.
+\end{proof}
+
+Until it first returns to~$\mathcal{E}_n$, a transient step is a transient path in the sense of Section~\ref{sec:bgknowledge}: each of its equations of order above~$n$ is used once, as the premise of the next step, with an equation of~$D$ as the other premise. Once in~$\mathcal{E}_n$, its rewrites, which do not increase the order, are instances of~$\mathcal{R}|\mathcal{E}_n$. Transient steps are restricted further: they start with a single instance of (M) or~(S), rewrite only with equations of~$D$ that do not enlarge a term, and never use an equation of order above~$n$ for rewriting.
+
+\paragraph{Background implications.}
+Let $L \subseteq \mathcal{E}_n$ be the set of explored laws, and for $P \subseteq L$, let
+\[
+  \sigma(P) = D_{n,n'}(P) \cap L,
+\]
+a closure operator~$\sigma'$ as in Proposition~\ref{prop:transient-general}, with $M = L$, $N = \mathcal{E}_n$, $T = \mathcal{E}_{n'}$, and the implications given by the transient steps as~$\Pi$. In particular, $\sigma(\emptyset)$ is the set of trivial laws of~$L$, which hold in every magma. By Propositions~\ref{prop:bounded} and~\ref{prop:transient}, every implication $P \to \sigma(P)$ holds in all magmas, and the background~$B_K$ is computed from~$\sigma$ as described there, with premise size~$K = 2$ by default. By Corollary~\ref{cor:transient}, every implication of the background computed with order~$n$ and transient order~$n'$ is entailed by the background computed with order~$n'$ alone, with the same~$K$; if the former entails every implication between the laws that holds in all magmas, the two are equivalent. For the 31 laws of Section~\ref{sec:case31}, the background with $n = 4$, $n' = 10$ and $K = 2$ entails every implication that holds in all magmas, and is thus equivalent to the background of order~10, whose computation would require the instances over all 41,217 equations of~$\mathcal{E}_{10}$.
+
+Laws in several variables are not supported: rule~(S) would then have to substitute for each variable separately and to rename variables apart, and laws would have to be identified up to renaming.
 
 \subsection{Background implications from the ETP}\label{sec:etp}
 
@@ -239,13 +373,23 @@ The ETP has decided every implication between two of its 4694 laws, and publishe
   \item the laws that $x = x$ implies in the graph, which hold in every magma, form the conclusion of an implication with empty premise;
   \item every other listed law $E$ yields $E \to \{F : E \text{ implies } F\}$, leaving out the laws valid in every magma.
 \end{itemize}
-The exploration then only asks about premises of several laws, since every implication with a single premise between listed laws is entailed by the background. \tocheck{The ETP's implications are proved in its Lean formalization}{the graph's outcomes 3 and 7 (implication true) and 2 and 6 (false) are read as ``explicitly or implicitly proved''; whether every such outcome is backed by a Lean proof was not checked.}, so this background is as trustworthy as the ETP; it is reported with the source \code{background}, like derived implications, and both kinds can be used together.
+The exploration then only asks about premises of several laws, since every implication with a single premise between listed laws is entailed by the background. The background is reported with the source \code{background}, like derived implications, and both kinds can be used together.
+
+In the terms of Section~\ref{sec:bgknowledge}, let $\mathcal{R}$ consist of the graph's implications and, since the background is closed under duality, their duals, and let $N$ be the ETP's laws together with the explored laws~$M$. The background consists of the implications of~$\mathcal{R}|M$, and the trace $\sigma_N$ can give more, through chains of implications that pass through laws outside the exploration; the mark \code{new} below is computed with~$\sigma_N$. Among magmas the two agree, since the graph is closed under composition and duality. Among semigroups, where the dual of a law is its reversal, they differ: nine proved implications printed for the semigroup laws of order at most four follow by~$\sigma_N$ from a single law and associativity (Section~\ref{sec:semigroups}).
+
+For each pair of laws, the graph records whether the implication is proved, or refuted, explicitly or by inference from other results (outcomes 3 and 7, and 2 and 6, of the ETP's explorer); at the commit used, every pair has one of these four outcomes. Whether each is backed by a proof in the ETP's Lean formalization is not checked here, so a result with this background is as trustworthy as the ETP. A result proved in Lean, as in Section~\ref{sec:lean5}, does not rest on the graph: the implications its Lean files prove entail the background implications, as \code{verify.py -{}-lean} checks.
 
 The graph also gives the implications that the ETP refutes, though not its counterexamples, some of which are infinite. With \code{-{}-etp-refutations}, each refuted implication $E \to F$ between listed laws is added to the context as a partial object (Section~\ref{sec:partial}): the ETP's counterexample satisfies $E$ and every law that $E$ implies, and violates $F$ and every law that implies $F$, and nothing else is known about it. These objects are reduced together with the seeded magmas (Section~\ref{sec:seeding}), so that only refutations that no other object accounts for remain; they are named \code{R}$k$ in the results. They matter when the ETP's counterexample is infinite, or finite but beyond the reach of the expert, since a question refuted only by such a magma would otherwise be accepted as unconfirmed.
 
 The ETP data used in this document are those of the ETP repository at commit \code{1aec8a7}, whose \code{equations.txt} and \code{graph.json} are recorded with their checksums in \code{etp\_version.json}. The script \code{fetch\_etp.py} downloads them, and the ETP's files of finite magmas used in Section~\ref{sec:case3}, which are recorded there as well, and checks each file against its checksum: \code{fetch\_etp.py DIR} puts \code{equations.txt} and \code{graph.json} into \code{DIR}, and the files of magmas into \code{DIR/magmas}.
 
 The script \code{etp.py} writes chosen ETP laws, together with their duals, as an equations file with the ETP's numbers as ids, so that the laws to explore can be chosen by number.
+
+The script \code{etp\_export.py} writes a result in the ETP's numbering and notation: its laws, its implications, simplified as in Section~\ref{sec:details}, each followed by its dual, and its magmas with the laws they satisfy and refute, as in the ETP's \code{Facts}. Two labels relate the implications to the ETP.
+\begin{itemize}
+  \item With \code{-{}-background-label}, each background implication is labelled with the origin of the background, such as \code{ETP}, \code{equational reasoning} (Section~\ref{sec:background}), or the name of an earlier exploration whose result is the background. The label gets ``and reversal'' (``and duality'' for magmas) when its conclusion does not follow from the background implications without their duals. The background is closed under duality, and among semigroups the dual of a law is its reversal: the ETP's $\Eq{10} \to \Eq{3322}$, that is, $x = xyx$ implies $xy = xyzy$, reversed gives $\Eq{10} \to \Eq{3326}$, $xy = xzxy$, which holds in all semigroups but not in all magmas.
+  \item With \code{-{}-etp-data}, the directory that \code{fetch\_etp.py} writes, an implication is marked \code{new} when the ETP's implications do not give it: some law of its conclusion follows from no single law of its premise, nor from an axiom of the exploration, by chains of the ETP's implications and their duals (reversals, among semigroups), through any of the ETP's laws, explored or not. The ETP studies implications from a single law, so implications with several premises are usually new, as are those of explorations with axioms, which count as premises. A proved implication need not be new: nine proved implications of the semigroup laws of order at most four (Section~\ref{sec:semigroups}) follow from ETP implications chained through laws outside that exploration, which its background did not include.
+\end{itemize}
 
 \subsection{The Z3 expert}\label{sec:z3}
 
@@ -353,7 +497,7 @@ Running time & 2 min 52 s & 2 min 51 s \\
 \caption{The two explorations of the sixteen laws. Of Vampire's 35 counterexamples, 27 are models found by Vampire and 8 come from the pool. The Vampire time limits are those for a proof, the quick model search and the per-law model search.}\label{tab:runs16}
 \end{table}
 
-The Vampire exploration proved every implication it accepted and refuted every other question with a checked finite magma, so its theory is exactly the set of implications between these laws that hold in all magmas. Its implications with a single premise agree with the ETP (Section~\ref{sec:etp}): fifteen of the sixteen laws, all but mediality, are ETP laws, and for each of the 210 ordered pairs of distinct ones, the theory contains the implication from the first to the second exactly when the ETP graph does. Its rules are listed in Table~\ref{tab:basis16}; each rule stands also for its dual, which swaps $\Eq{4}$ and $\Eq{5}$, $\Eq{10}$ and $\Eq{25}$, $\Eq{16}$ and $\Eq{26}$, $\Eq{323}$ and $\Eq{378}$, $\Eq{4396}$ and $\Eq{4473}$, and fixes the other laws.
+The Vampire exploration proved every implication it accepted and refuted every other question with a checked finite magma, so its theory is exactly the set of implications between these laws that hold in all magmas. Its implications with a single premise agree with the ETP (Section~\ref{sec:etp}): fifteen of the sixteen laws, all but mediality, are ETP laws, and for each of the 210 ordered pairs of distinct ones, the theory contains the implication from the first to the second exactly when the ETP graph does. Its simplified implications are listed in Table~\ref{tab:basis16}; each stands also for its dual, which swaps $\Eq{4}$ and $\Eq{5}$, $\Eq{10}$ and $\Eq{25}$, $\Eq{16}$ and $\Eq{26}$, $\Eq{323}$ and $\Eq{378}$, $\Eq{4396}$ and $\Eq{4473}$, and fixes the other laws.
 
 \begin{table}[ht]
 \centering
@@ -389,17 +533,17 @@ The Vampire exploration proved every implication it accepted and refuted every o
 14 & $\Eq{43}, \Eq{4512} \to \text{Medial}$ & & \\
 \bottomrule
 \end{tabular}
-\caption{The implications between the sixteen laws, as the rules printed by the program. Together with their duals, they entail every implication that holds in all magmas.}\label{tab:basis16}
+\caption{The implications between the sixteen laws, as the simplified implications printed by the program. Together with their duals, they entail every implication that holds in all magmas.}\label{tab:basis16}
 \end{table}
 
 \subsection{Where the experts differ}
 
 The Z3 exploration accepted three implications that are false: one implication together with its dual, and one self-dual implication.
 \begin{itemize}
-  \item $\Eq{16}, \Eq{4435}, \Eq{4473} \to \Eq{4396}, \Eq{4512}, \text{Medial}$ (and its dual). Only $\Eq{4396}$ follows (rule~11). Associativity and mediality fail in \tocheck{a Steiner loop of order~10: a commutative loop in which every element is its own inverse, built from the Steiner triple system on nine points (the affine plane of order~3)}{the library only checked that the magma is a commutative loop with $x * x = e$ for its identity~$e$ and which laws it satisfies; the identification relies on the correspondence between Steiner loops of order $n + 1$ and Steiner triple systems on $n$ points, and on the uniqueness of the system on nine points.}. It satisfies $\Eq{16}$, $\Eq{26}$, $\Eq{43}$, $\Eq{4396}$, $\Eq{4435}$ and $\Eq{4473}$ but none of the other laws.
+  \item $\Eq{16}, \Eq{4435}, \Eq{4473} \to \Eq{4396}, \Eq{4512}, \text{Medial}$ (and its dual). Only $\Eq{4396}$ follows (implication~11). Associativity and mediality fail in \tocheck{a Steiner loop of order~10: a commutative loop in which every element is its own inverse, built from the Steiner triple system on nine points (the affine plane of order~3)}{the library only checked that the magma is a commutative loop with $x * x = e$ for its identity~$e$ and which laws it satisfies; the identification relies on the correspondence between Steiner loops of order $n + 1$ and Steiner triple systems on $n$ points, and on the uniqueness of the system on nine points.}. It satisfies $\Eq{16}$, $\Eq{26}$, $\Eq{43}$, $\Eq{4396}$, $\Eq{4435}$ and $\Eq{4473}$ but none of the other laws.
   \item $\Eq{3}, \Eq{16}, \Eq{26}, \Eq{43}, \Eq{4435} \to \text{Medial}$. It fails in \tocheck{the Steiner quasigroup of order~7, the idempotent commutative quasigroup of the Fano plane, in which $x * y$ is the third point on the line through $x$ and $y$}{the library only checked which laws the magma satisfies; the identification relies on idempotent totally symmetric quasigroups being Steiner quasigroups and on the uniqueness of the Steiner triple system on seven points.}.
 \end{itemize}
-Both counterexamples exceed the sizes the Z3 expert searches. Conversely, the two implications Z3 accepted as unconfirmed ($\Eq{323}, \Eq{378}, \text{Medial} \to \Eq{4396}, \Eq{4435}, \Eq{4473}, \Eq{4512}$, rule~5 before simplification, and $\Eq{43}, \Eq{4396}, \Eq{4435}, \Eq{4473}, \Eq{4512} \to \text{Medial}$) are true, and Vampire proved them. Every implication Vampire accepted is entailed by the Z3 theory, as it should be.
+Both counterexamples exceed the sizes the Z3 expert searches. Conversely, the two implications Z3 accepted as unconfirmed ($\Eq{323}, \Eq{378}, \text{Medial} \to \Eq{4396}, \Eq{4435}, \Eq{4473}, \Eq{4512}$, implication~5 before simplification, and $\Eq{43}, \Eq{4396}, \Eq{4435}, \Eq{4473}, \Eq{4512} \to \text{Medial}$) are true, and Vampire proved them. Every implication Vampire accepted is entailed by the Z3 theory, as it should be.
 
 The first of the false implications also illustrates the per-law model search of step~6. Before that step was added, the Vampire expert left this question undecided: the free magma over the premise decided neither associativity nor mediality in time, and a model violating their conjunction was not found within the time limit. The model builder finds the size-10 Steiner loop in a few seconds when it looks for a violation of a single law, while the search for a violation of both needs more than a minute and a half.
 
@@ -411,7 +555,7 @@ The file \code{equations\_1var\_order4.json} lists the 31 laws in one variable o
 
 \subsection{Background}
 
-With order $N = 4$, transient order $N' = 10$ and premise size $K = 2$, the derivation closure yields 111 background implications. With premise size $0$, the canonical basis of the derivation closure has 95 implications; the two sets entail each other, so for these laws premises of size two lose nothing. The 111 implications have 108,635 closed sets.
+With order $n = 4$, transient order $n' = 10$ and premise size $K = 2$, the derivation closure yields 111 background implications. With premise size $0$, the canonical basis of the derivation closure has 95 implications; the two sets entail each other, so for these laws premises of size two lose nothing. The 111 implications have 108,635 closed sets.
 
 \subsection{Results}
 
@@ -474,7 +618,7 @@ In the first Vampire exploration, a 10-second model search on the conjunction pr
 
 The ETP has decided every implication $E \to F$ between two of its laws, but an implication with a larger premise, such as $E_1, E_2 \to F$, is not determined by those: $E_1$ and $E_2$ may together imply a law that neither implies alone. Attribute exploration with the ETP graph as background (Section~\ref{sec:etp}) asks exactly about such premises. The two explorations of this section apply it to the ETP laws of order at most two and three.
 
-Implications whose premise has several laws are among the future directions listed in the ETP paper~\cite[Section~14, item~(2)]{ETP25}, and were discussed on the ETP's Zulip channel from its start. There, Bruno Le Floch found with Prover9 that the conjunctions of the laws of order at most two fall into 59 equivalence classes, and computed all implications between them\footnote{\url{https://leanprover-community.github.io/archive/stream/458659-Equational/topic/Search.20space.20for.20(EqX.20.E2.88.A7.20EqY).20.E2.86.92.20EqZ.html}}. He has since determined all equivalence classes of conjunctions, and the implications between them, for 990 quasigroup laws~\cite{LF26a} and for semigroup laws of order up to four~\cite{LF26b}, and reports in the latter that the implication semilattice of conjunctions of magma laws of order up to three, with a few thousand equivalence classes, is almost determined in work in progress by other members of the ETP. The explorations of this section are therefore independent computations of known or nearly known results, by a different method: attribute exploration, which yields the canonical basis of the theory relative to the ETP background, and with the rules of order at most two proved in Lean.
+Implications whose premise has several laws are among the future directions listed in the ETP paper~\cite[Section~14, item~(2)]{ETP25}, and were discussed on the ETP's Zulip channel from its start. There, Bruno Le Floch found with Prover9 that the conjunctions of the laws of order at most two fall into 59 equivalence classes, and computed all implications between them\footnote{\url{https://leanprover-community.github.io/archive/stream/458659-Equational/topic/Search.20space.20for.20(EqX.20.E2.88.A7.20EqY).20.E2.86.92.20EqZ.html}}. He has since determined all equivalence classes of conjunctions, and the implications between them, for 990 quasigroup laws~\cite{LF26a} and for semigroup laws of order up to four~\cite{LF26b}, and reports in the latter that the implication semilattice of conjunctions of magma laws of order up to three, with a few thousand equivalence classes, is almost determined in work in progress by other members of the ETP. The explorations of this section are therefore independent computations of known or nearly known results, by a different method: attribute exploration, which yields the canonical basis of the theory relative to the ETP background, and with the implications of order at most two proved in Lean.
 
 \subsection{Choice of the laws}
 
@@ -487,13 +631,13 @@ Each set includes $\Eq{1}$: $x = x$ and $\Eq{2}$: $x = y$, which hold in every m
 
 \subsection{Order at most two}
 
-With the Vampire expert and the ETP background, the exploration of the 24 laws asked 45 questions. It found 19 counterexamples, 6 of them two-element magmas of the pool and 13 found by Vampire, of sizes 3 to 5, and proved 26 implications; nothing was left unconfirmed or rejected, and no free magma was needed. The theory has 59 closed sets, and each of its 26 rules has a premise of two laws. For example:
+With the Vampire expert and the ETP background, the exploration of the 24 laws asked 45 questions. It found 19 counterexamples, 6 of them two-element magmas of the pool and 13 found by Vampire, of sizes 3 to 5, and proved 26 implications; nothing was left unconfirmed or rejected, and no free magma was needed. The theory has 59 closed sets, and each of its 26 simplified implications has a premise of two laws. For example:
 \begin{itemize}
   \item $\Eq{25}, \Eq{43} \to \Eq{2}$: a commutative magma satisfying $x = (x * y) * x$ is trivial;
   \item $\Eq{26}, \Eq{29} \to \Eq{43}$: the laws $x = (x * y) * y$ and $x = (y * x) * y$ together imply commutativity;
   \item $\Eq{25}, \Eq{8} \to \Eq{3}$: the laws $x = (x * y) * x$ and $x = x * (x * x)$ together imply idempotence.
 \end{itemize}
-Since every question was decided, this is the complete implicational theory of the ETP laws of order at most two: every implication between them that holds in all magmas follows from the 26 rules, the 18 single-premise implications of the ETP graph, duality, and the equivalence of the laws of each class. Its 59 closed sets agree with Le Floch's 59 equivalence classes of conjunctions.
+Since every question was decided, this is the complete implicational theory of the ETP laws of order at most two: every implication between them that holds in all magmas follows from the 26 simplified implications, the 18 single-premise implications of the ETP graph, duality, and the equivalence of the laws of each class. Its 59 closed sets agree with Le Floch's 59 equivalence classes of conjunctions.
 
 \subsection{Order at most three}
 
@@ -532,7 +676,7 @@ Rounds & 1 & 2 & 2 & 2 \\
 Running time & 2 h 48 min & 4 h 34 min & 4 h 42 min & 6 h 19 min \\
 \bottomrule
 \end{tabularx}
-\caption{Explorations of the 149 representatives of the ETP laws of order at most three, with the ETP graph as background and the ETP's finite magmas in the context: by the Vampire expert, with Mace4 in the per-law search as well, with the ETP's refutations in the context as well, and asking about the duals of unconfirmed implications as well. The questions are counted by answer, so that a question asked again in a later round counts twice. The accepted implications are those the expert accepted, without the background and without the duals that the symmetry adds; in the fourth exploration, the duals of unconfirmed implications are asked about and accepted in their own right, so that its 93 unconfirmed implications are 60 up to duality. Those known to be false were shown false by later explorations or tests, and they remain in their exploration's result. The canonical basis is that of the theory relative to the background, counted up to duality: in all, it has 1,552, 1,557, 1,579 and 1,579 implications, of which 33 or 34 have self-dual premises. The second line gives the canonical basis, relative to the background and up to duality, of the theory that the confirmed implications and their duals generate. In the first three explorations, the rules printed by the program (Section~\ref{sec:details}) are as many as the canonical basis up to duality; in the fourth, which does not map unconfirmed implications by duality, they are 842, its 93 unconfirmed implications being 60 up to duality. The closed sets without the unconfirmed implications are counted without their duals as well, but with the duals of the confirmed implications, a few of which the fourth exploration did not record because unconfirmed implications entailed them. The running times are wall-clock times on an 8-core laptop; the second excludes a sleep of the machine of about an hour.}\label{tab:runs3}
+\caption{Explorations of the 149 representatives of the ETP laws of order at most three, with the ETP graph as background and the ETP's finite magmas in the context: by the Vampire expert, with Mace4 in the per-law search as well, with the ETP's refutations in the context as well, and asking about the duals of unconfirmed implications as well. The questions are counted by answer, so that a question asked again in a later round counts twice. The accepted implications are those the expert accepted, without the background and without the duals that the symmetry adds; in the fourth exploration, the duals of unconfirmed implications are asked about and accepted in their own right, so that its 93 unconfirmed implications are 60 up to duality. Those known to be false were shown false by later explorations or tests, and they remain in their exploration's result. The canonical basis is that of the theory relative to the background, counted up to duality: in all, it has 1,552, 1,557, 1,579 and 1,579 implications, of which 33 or 34 have self-dual premises. The second line gives the canonical basis, relative to the background and up to duality, of the theory that the confirmed implications and their duals generate. In the first three explorations, the simplified implications printed by the program (Section~\ref{sec:details}) are as many as the canonical basis up to duality; in the fourth, which does not map unconfirmed implications by duality, they are 842, its 93 unconfirmed implications being 60 up to duality. The closed sets without the unconfirmed implications are counted without their duals as well, but with the duals of the confirmed implications, a few of which the fourth exploration did not record because unconfirmed implications entailed them. The running times are wall-clock times on an 8-core laptop; the second excludes a sleep of the machine of about an hour.}\label{tab:runs3}
 \end{table}
 
 \paragraph{Where Vampire gets stuck.}
@@ -616,7 +760,7 @@ Rounds & 1 \\
 Running time & 18 min \\
 \bottomrule
 \end{tabularx}
-\caption{The exploration of the semigroup laws of order at most four. The 47 counterexamples are semigroups of sizes 3 to 12, 16, 27 and 32, found by Vampire's model builder (30) and Mace4 (17); seven of them, found while the search went on for other laws of a question, answered a later question from the pool. Duality acts on the background as well: the dual of an implication of the ETP graph between right-associated laws reverses their words, holds only in semigroups and is not in the graph, and the exploration adds these duals, 86 implications, to the background it works with. Relative to that background, and with every question decided in one round, the canonical basis up to duality consists of the 204 accepted implications (336 implications in all, 72 of them self-dual). Relative to the graph's implications and associativity alone, it has 214 up to duality (343 in all), and relative to no background, for the whole theory, 308 (508 in all). The program prints 204 rules. The running time is the wall-clock time on an 8-core laptop.}\label{tab:semigroups}
+\caption{The exploration of the semigroup laws of order at most four. The 47 counterexamples are semigroups of sizes 3 to 12, 16, 27 and 32, found by Vampire's model builder (30) and Mace4 (17); seven of them, found while the search went on for other laws of a question, answered a later question from the pool. Duality acts on the background as well: the dual of an implication of the ETP graph between right-associated laws reverses their words, holds only in semigroups and is not in the graph, and the exploration adds these duals, 86 implications, to the background it works with. Relative to that background, and with every question decided in one round, the canonical basis up to duality consists of the 204 accepted implications (336 implications in all, 72 of them self-dual). Relative to the graph's implications and associativity alone, it has 214 up to duality (343 in all), and relative to no background, for the whole theory, 308 (508 in all). The program prints 204 simplified implications. The running time is the wall-clock time on an 8-core laptop.}\label{tab:semigroups}
 \end{table}
 
 Every question was decided (Table~\ref{tab:semigroups}): the 204 accepted implications are proved, and the 47 counterexamples are finite semigroups, checked against every law, so that no answer rests on a prover's saturation.
@@ -776,6 +920,47 @@ Running time & 61 min \\
 
 Every question but one was decided (Table~\ref{tab:semigroups5}): the 665 accepted implications are proved, and the 91 counterexamples are finite semigroups, checked against every law. The 380 classes are those of the class computation, and they are separated by these semigroups, so that Le Floch's preliminary count of 380 classes is confirmed. The one undecided question has the premise $x^3 = x^4$, $x^3 = x^2yx$, $x^3 = xy^2x$, $x^3 = yx^3$, $x^3 = y^2x^2$, $x^3 = y^3x$, $x^2y = xyxy$, $x^2y = yxy^2$ and the open law $x^3 = y^2zx$, that of the first row of the table above with a larger premise; truncated free semigroups up to $S_{11}$, of 535 elements, do not separate it. It holds: afterwards, Twee and Prover9 each proved it in about 2 seconds, and Vampire in 16 seconds on four cores, where the expert had given Vampire 3 seconds on all cores and then 10 on one, and E 2 seconds; the proofs are saved with the results (\path{question324_proofs.txt}), and its dual follows by symmetry. The semigroup laws of order at most five thus generate exactly 4,450 theories, every implication between conjunctions of them being proved and every non-implication witnessed by a checked finite semigroup.
 
+\subsection{Certificates}\label{sec:certificates}
+
+So far the result rests on the provers, on the library's evaluation of laws, and on the bookkeeping of the exploration. It can also be checked from saved evidence, by code that shares nothing with the exploration and calls no prover. A \emph{certificate} of an implication from laws $P$ to a law $s = t$ is a chain of terms from $s$ to $t$, each obtained from the last by replacing one subterm with an instance of a law of $P$, in either direction, or of a lemma. A lemma is an equation proved earlier in the certificate by a chain of the same kind; its chain leaves its variables uninstantiated, so it holds for all their values. The checker, \code{certificates.py}, accepts a certificate only if every step is such a replacement.
+
+\code{certify.py} builds the certificates from Vampire's proofs. These name only the inference rule and the parent clauses of each step, so the substitution of each superposition and demodulation is found again by unification, and each derived equation becomes a lemma, with one replacement for each occurrence that Vampire rewrites at once; the constants Vampire introduces for subterms are expanded, and its Skolem constants become the variables of the conclusion. A conclusion of several laws gives a certificate for each: AVATAR splits its negation into a branch for each law, and without AVATAR a law's literal is removed from the negated conclusion when it is refuted. Vampire's inequality splitting, which turns $s \neq t$ into $\neg P(s)$ and $P(t)$ for a new predicate~$P$, is undone: the chains from $s$ and from $t$ end where the two arguments meet. Proofs that the reconstruction cannot follow are redone without clause splitting. The implications to certify are taken from \code{implications.json}, background and duals included, one law of a conclusion at a time, the laws fewer objects satisfy first, and each only if the implications taken before do not entail it: 4,815 implications. With the 5,826 certificates that each of the 3,284 laws and the law taken from its class imply each other given associativity, this gives 10,641 certificates with 419,120 steps, 13 for the median certificate and at most 977, found in 4 minutes with 8 Vampire processes of 10 seconds each, a proof that fails being retried on all cores for 60 seconds. Compressed, they take 1.7\,MB (\path{certificates.jsonl.xz} in the results). Explorations now save the expert's proofs (Section~\ref{sec:guide}), and \code{certify.py} starts from them: a proof of an implication also certifies the implications with larger premises, and its mirror image, the factors of every product swapped, the dual implication. Only what they leave is proved again.
+
+\code{verify.py} then checks, in 7 minutes on 8 cores:
+\begin{enumerate}
+  \item that each of the 240 tables of the context is a semigroup and that its row is right, every law being evaluated again by a separate evaluator;
+  \item every certificate, of which 4,843 are of implications between the 388 laws explored;
+  \item that the sets closed under these implications, together with associativity and $x = x$ concluded from the empty premise, are exactly the intents of the context: 4,450 sets;
+  \item that the 3,284 semigroup laws of order at most five, enumerated anew, are each in exactly one class, and certified equivalent to the law taken from their class.
+\end{enumerate}
+The third check compares two closure systems on the laws. Each object intent is checked to respect every implication, so the closure of a set under the implications is contained in the intersection of the object intents containing it. NextClosure is run with the latter closure, and at each of the 626,451 sets whose closure it computes, the closure under the implications must be the same; it can stop as soon as it reaches the intent, the inclusion making it no larger. What NextClosure does depends only on the closures it is given, so with the implications it would have listed the same sets. The comparison is in the library (\code{conceptual\_exploration.verification}).
+
+Together, the checks establish the result of this section without the provers: every certified implication holds in all semigroups, every intent of the context is that of a semigroup, and since the closed sets coincide, every implication between conjunctions of the laws that holds in the 240 semigroups, and so every one that holds in all semigroups, follows from the certified implications, and every other fails in one of the 240. The 388 columns of the checked context are 380 distinct ones, so the 380 classes are distinct. The background of order four, certified with the rest, is checked too, as is the implication of question~324.
+
+\subsection{Lean}\label{sec:lean5}
+
+The result is also proved in Lean, in the form in which the ETP states its own results, and against the ETP's library, which the Lean project (\path{lean_order5/}) requires at a fixed commit. \code{lean\_etp.py} writes the Lean files from the results and the certificates:
+\begin{itemize}
+  \item The laws are the ETP's \code{EquationN}. The 2,630 laws of order five used that the ETP does not declare are declared with its \code{equation} command and numbered by its scheme, which extends past its 4,694 laws of order at most four.
+  \item Each certificate is a theorem in the form of the ETP's, such as
+\begin{center}
+\code{theorem Equation3\_4512\_implies\_Equation8 (G : Type*) [Magma G]}\\
+\code{(h3 : Equation3 G) (h4512 : Equation4512 G) : Equation8 G},
+\end{center}
+with the laws of the premise that its chain uses as hypotheses. A lemma becomes a \code{have}, and a step a \code{conv} that goes to the subterm and rewrites it with the instance, written out. Certificates of the same implication from the same laws give one theorem: 10,613 theorems, of which the 4,172 with a single hypothesis are \code{@[equational\_result]}s, as the ETP's attribute accepts only those.
+  \item Each of the 240 semigroups is a \code{finOpTable}, with an \code{@[equational\_result]} theorem \code{\ensuremath{\exists} (G : Type) (\_ : Magma G) (\_: Finite G), Facts G [...] [...]}, as in the ETP's tables of size at most four. The refuted laws are all those of the exploration that it refutes, 76,361 in all. The satisfied ones are, as in the ETP, a few from which the others of its row follow by the implications proved, associativity among them, chosen to be cheap to decide.
+\end{itemize}
+A satisfied law is decided by the ETP's \code{decideFin!}, which evaluates it in the kernel at all values of its variables. Above about $10^6$ evaluations the kernel slows out of proportion, so a law that needs more than $10^5$ is decided in parts, with its first variables fixed, and the parts are put together by cases on their values: 1,495 parts, for 15 laws in 13 semigroups. A refuted law is decided by \code{decideFin!} at a counterexample, which \code{lean\_etp.py} finds; searching for the first one would take $3 \cdot 10^8$ evaluations in all.
+
+The build takes about 12 hours of CPU time, three quarters of it for the parts. Every theorem is accepted. The implications depend on no axioms, and the \code{Facts} on \code{propext}, \code{Classical.choice} and \code{Quot.sound}, the ones the ETP accepts. Lean checks the proofs; \code{verify.py -{}-lean} checks that their statements are the result, reading the declarations of the laws, the ETP's included, the hypotheses and conclusions of the theorems, and the \code{Facts}:
+\begin{enumerate}
+  \item each law is declared once;
+  \item the \code{Facts} of each semigroup include the axioms, and the implications stated give its row from them: the closure of its satisfied laws is disjoint from its refuted ones and together with them covers all laws;
+  \item the sets closed under the implications stated are exactly the intents of the semigroups;
+  \item and, with \code{-{}-classes}, as for the certificates.
+\end{enumerate}
+It does so in 2 minutes, without reading the Lean proofs. The theory of Section~\ref{sec:certificates} thus holds in Lean, on the ETP's definitions, with $x = x$, which no \code{Facts} lists, as the only law not stated.
+
 %======================================================================
 \section{User's guide}\label{sec:guide}
 %======================================================================
@@ -911,20 +1096,21 @@ Counterexample found: Free magma over {Eq1, Eq1629, Eq1832, ...}
 Satisfies: ...
 Does not satisfy: ...
 \end{Verbatim}
-The counts are those before the answer; the objects include the duals. An accepted question is followed by \code{Confirmed} or \code{Unconfirmed}, and an undecided one by \code{Rejected} or \code{Unconfirmed} together with the laws it proved. At the end, the program prints a summary (questions, accepted implications, counterexamples, rejected and conflicting implications, rounds, and the Vampire expert's answers by kind), the rules, any rejected, conflicting and refuted unconfirmed implications, and a few counterexamples.
+The counts are those before the answer; the objects include the duals. An accepted question is followed by \code{Confirmed} or \code{Unconfirmed}, and an undecided one by \code{Rejected} or \code{Unconfirmed} together with the laws it proved. At the end, the program prints a summary (questions, accepted implications, counterexamples, rejected and conflicting implications, rounds, and the Vampire expert's answers by kind), the simplified implications, any rejected, conflicting and refuted unconfirmed implications, and a few counterexamples.
 
 The results directory contains:
 \begin{description}
   \item[\code{settings.toml}] every option of the run, with the commits of the library and of the ETP data, for \code{-{}-config};
   \item[\code{exploration.log}] everything printed;
   \item[\code{implications.txt}, \code{implications.json}] every implication found, together with its source, which is one of \code{background}, \code{confirmed}, \code{unconfirmed}, \code{mapped} and \code{mapped unconfirmed}; then the refuted unconfirmed implications, the rejected implications, and the conflicting ones with the rejected implication each contradicts;
-  \item[\code{simplified\_implications.txt}] everything found, simplified into rules, each with its provenance: the background, simplified the same way, and the rules printed at the end, each rule followed by its dual (\code{mapped background}, \code{mapped} or \code{mapped unconfirmed}, from the rule it is the image of) unless it is its own; together they entail every implication found. Each law is written out by its number and text, or by its two words when associativity is assumed;
+  \item[\code{simplified\_implications.txt}] everything found, simplified, each implication with its provenance: the background, simplified the same way, and the implications printed at the end, each followed by its dual (\code{mapped background}, \code{mapped} or \code{mapped unconfirmed}, from the implication it is the image of) unless it is its own; together they entail every implication found. Each law is written out by its number and text, or by its two words when associativity is assumed;
   \item[\code{magmas.json}] the finite magmas of the context with their tables, under the names \code{M}$k$ and \code{M}$k$\code{\^{}op};
   \item[\code{free\_magmas.json}] the free magmas \code{F}$k$, each with its premise and its known positive and negative laws;
   \item[\code{witnesses.json}] the witnesses \code{W}$k$ of implications with one attribute in their conclusion that the expert showed false without a counterexample, each with the implication it refutes and its row;
   \item[\code{etp\_refutations.json}] with \code{-{}-etp-refutations}, the objects \code{R}$k$ standing for refutations of the ETP graph, each with the implication it refutes and its known positive and negative laws;
   \item[\code{context.cxt}] the objects with complete rows, in Burmeister's format;
-  \item[\code{partial\_context.cxt}] all objects in the same format, with \code{?} for unknown entries.
+  \item[\code{partial\_context.cxt}] all objects in the same format, with \code{?} for unknown entries;
+  \item[\code{proofs.jsonl.xz}] with the Vampire expert, the proofs it found, one JSON object a line: the premise, in the order of the problem's axioms, the conclusion, the prover, and its proof as printed, Vampire's in TSTP, E's proof object and Prover9's proof (Section~\ref{sec:certificates}).
 \end{description}
 The program saves the results only at the end. If it is interrupted, only the log remains.
 
@@ -932,7 +1118,7 @@ The program saves the results only at the end. If it is interrupted, only the lo
 
 The runner is a thin layer over the library, which can be used directly:
 \begin{Verbatim}
-from conceptual_exploration import explore_in_rounds, report_every, simplified_rules
+from conceptual_exploration import explore_in_rounds, report_every, simplified_implications
 from explorations.equational_theories.magma import ETP
 from explorations.equational_theories.vampire import VampireExpert
 from explorations.equational_theories.background import background_implications
@@ -947,8 +1133,8 @@ result = explore_in_rounds(
     evaluate_all=True,
     on_question=report_every(100),
 )
-for rule in simplified_rules(result.base):
-    print(rule)
+for implication in simplified_implications(result.base):
+    print(implication)
 print(result.base.open_questions, expert.answers)
 \end{Verbatim}
 \code{run\_magma\_exploration} in \code{explore.py} does the same with the options above and saves the results; the notebook \code{explore.ipynb} shows smaller examples. Another expert can be plugged in by subclassing \code{Expert} and implementing \code{validate}, which returns a refuting \code{PartialObject}, \code{None} to accept, or an \code{Undecided} value.
@@ -960,10 +1146,11 @@ print(result.base.open_questions, expert.answers)
   \item \textbf{Long runs.} Keep the terminal open. Putting the machine to sleep is harmless in principle, but a Vampire run in progress at that moment may time out on waking, since the time limits are wall-clock times; this can at worst turn a refutation into an undecided answer, which the summary reports.
   \item \textbf{Reproducibility.} Equations are sorted before they are given to the solvers, so a Z3 exploration is reproducible. Vampire's time limits make a Vampire exploration depend on the machine's speed: a different run may find different counterexamples and ask a different number of questions, but the theory is the same unless a question is left undecided.
   \item \textbf{Machine load.} For the same reason, other work on the machine can turn a refutation into an unconfirmed answer: in an order-3 exploration run alongside other provers, a counterexample of size 15 that Vampire had found in three earlier explorations was missed, and the false implication was refuted only 22 questions later. Run explorations on an otherwise idle machine.
-  \item \textbf{Trust.} Finite counterexamples are checked by the library. Proofs and saturation-based CounterSatisfiable verdicts are Vampire's; independent confirmation requires checking Vampire's proofs, as \code{lean\_proofs.py} does for the rules of order at most two, or the free magmas' negative entries, as \code{completion.py} does when Knuth--Bendix completion of their premises succeeds.
+  \item \textbf{Trust.} Finite counterexamples are checked by the library. Proofs and saturation-based CounterSatisfiable verdicts are Vampire's; independent confirmation requires checking Vampire's proofs, as \code{lean\_proofs.py} does for the implications of order at most two, or the free magmas' negative entries, as \code{completion.py} does when Knuth--Bendix completion of their premises succeeds, or certificates, which \code{certify.py} builds and \code{verify.py} checks (Section~\ref{sec:certificates}), and from which \code{lean\_etp.py} writes Lean proofs in the ETP's form (Section~\ref{sec:lean5}).
 \end{itemize}
 
 \begin{thebibliography}{ETP25}
+\bibitem[BN98]{BN98} Franz Baader and Tobias Nipkow. \emph{Term Rewriting and All That}. Cambridge University Press, 1998.
 \bibitem[ETP25]{ETP25} Equational Theories Project contributors. \emph{The Equational Theories Project: Advancing collaborative mathematical research at scale}. arXiv:2512.07087, 2025. \url{https://arxiv.org/abs/2512.07087}
 \bibitem[GO16]{GO16} Bernhard Ganter and Sergei Obiedkov. \emph{Conceptual Exploration}. Springer, 2016.
 \bibitem[LF26a]{LF26a} Bruno Le Floch. \emph{Implication semilattice of 990 quasigroup equational laws}. arXiv:2603.29909, 2026. \url{https://arxiv.org/abs/2603.29909}

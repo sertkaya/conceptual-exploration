@@ -17,18 +17,19 @@ class Undecided(Generic[O, A]):
     """An expert's answer when it can neither confirm nor refute a question.
 
     `proved` is the part of the conclusion the expert did confirm, which the
-    exploration accepts. The rest is rejected or, if `unconfirmed`, accepted
-    as unconfirmed: an expert sets it when it knows nothing against the rest,
-    and leaves it unset when it knows the rest to be false without knowing
-    which attribute fails. `object` is what the expert
-    knows of an object that may refute the implication: a partial row, added
-    to the context in the hope that completion later decides it. It must not
-    refute the question.
+    exploration accepts. The rest is accepted as unconfirmed, the expert
+    knowing nothing against it, or, if `rejected`, known false as a whole
+    without the expert knowing which attribute fails. An expert that knows
+    a single attribute to fail returns a counterexample instead, a partial
+    object with the premise and without that attribute if need be. `object`
+    is what the expert knows of an object that may refute the implication: a
+    partial row, added to the context in the hope that completion later
+    decides it. It must not refute the question.
     """
 
     proved: frozenset[A] = frozenset()
     object: PartialObject[O, A] | None = None
-    unconfirmed: bool = False
+    rejected: bool = False
 
 
 class Expert(
@@ -53,3 +54,11 @@ class Expert(
         than "none exists", so the implication is accepted as unconfirmed.
         """
         return True
+
+    def new_objects(self) -> list[PartialObject[O, A]]:
+        """Objects the expert has come to know besides its answers and has
+        not given before, such as the other candidates of a search; the
+        exploration adds them to the context after each answer. An object
+        given again under the same name merges into the one given before.
+        """
+        return []

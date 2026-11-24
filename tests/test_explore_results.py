@@ -1,6 +1,7 @@
 """Unit tests for the files a magma exploration saves."""
 
 import json
+import lzma
 
 from conceptual_exploration import Implication, PartialObject
 from conceptual_exploration.exploration.base import ExplorationBase, ImplicationSource
@@ -55,8 +56,8 @@ def test_with_associativity_assumed_the_duality_compares_words(tmp_path):
     path = tmp_path / "laws.json"
     path.write_text(json.dumps(laws))
     run_magma_exploration(path, max_search_size=2, report_interval=0, results_dir=tmp_path / "out", axioms=[4512])
-    rules = json.loads((tmp_path / "out" / "implications.json").read_text())
-    assert {r["source"] for r in rules} >= {"mapped"}
+    implications = json.loads((tmp_path / "out" / "implications.json").read_text())
+    assert {r["source"] for r in implications} >= {"mapped"}
 
 
 def test_the_rules_are_saved_with_their_images_and_laws_as_words_for_semigroups(tmp_path):
@@ -70,14 +71,14 @@ def test_the_rules_are_saved_with_their_images_and_laws_as_words_for_semigroups(
     base.accept(Implication([idempotent], [other]), ImplicationSource.CONFIRMED)
     base.add_background(Implication([], [laws[-1]]))
     save_results(base, laws, tmp_path, "test", words=True)
-    rules = (tmp_path / "simplified_implications.txt").read_text().splitlines()
-    assert rules[2:] == [
-        "Background (2 rules and their images):",
+    lines = (tmp_path / "simplified_implications.txt").read_text().splitlines()
+    assert lines[2:] == [
+        "Background (2 simplified implications and their images):",
         "[B1] Eq5: x = yx  =>  Eq3: x = xx   (background)",
         "[B1^op] Eq4: x = xy  =>  Eq3: x = xx   (mapped background from [B1])",
         "[B2] ∅  =>  Eq4512: (x * (y * z)) = ((x * y) * z)   (background)",
         "",
-        "Rules (1 rules, as numbered in exploration.log, and their images):",
+        "Simplified implications (1, as numbered in exploration.log, and their images):",
         "[1] Eq3: x = xx  =>  Eq8: x = xxx   (confirmed)",
     ]
     save_results(base, laws, tmp_path, "test")
@@ -100,8 +101,8 @@ def test_implications_of_a_background_file_are_taken_as_background(tmp_path):
         tmp_path / "laws.json", use_duality_symmetry=False, max_search_size=2, report_interval=0,
         results_dir=tmp_path / "out", background_files=[tmp_path / "background.json"],
     )
-    rules = json.loads((tmp_path / "out" / "implications.json").read_text())
-    assert {"premise": [4], "conclusion": [3, "x = xyy"], "source": "background"} in rules
+    implications = json.loads((tmp_path / "out" / "implications.json").read_text())
+    assert {"premise": [4], "conclusion": [3, "x = xyy"], "source": "background"} in implications
 
 
 def test_truncated_free_semigroups_need_associativity(tmp_path):
@@ -124,3 +125,54 @@ def test_a_law_named_by_its_words_is_written_once(tmp_path):
     assert (tmp_path / "simplified_implications.txt").read_text().splitlines()[-1] == (
         "[1] x = xyx  =>  Idempotence: x = xx   (confirmed)"
     )
+
+
+def test_the_expert_proofs_are_saved(tmp_path):
+    idempotent = Equation.parse("x = x * x", id=3)
+    equations = [idempotent]
+    proof = {"premise": ["x = (x * x)"], "conclusion": ["x = (x * (x * x))"], "prover": "vampire", "proof": "..."}
+    save_results(ExplorationBase(attributes=equations), equations, tmp_path, "test", proofs=[proof])
+    with lzma.open(tmp_path / "proofs.jsonl.xz", "rt", encoding="utf-8") as file:
+        assert [json.loads(line) for line in file] == [proof]
+    save_results(ExplorationBase(attributes=equations), equations, tmp_path / "none", "test")
+    assert not (tmp_path / "none" / "proofs.jsonl.xz").exists()
+
+
+def test_joint_conflicts_are_saved_with_what_they_contradict(tmp_path):
+    idempotent = Equation.parse("x = x * x", id=3)
+    commutative = Equation.parse("x * y = y * x", id=43)
+    left_zero = Equation.parse("x = x * y", id=4)
+    equations = [idempotent, commutative, left_zero]
+    base = ExplorationBase(attributes=equations)
+    base.add_counterexample(PartialObject(FreeMagma(frozenset({idempotent})), {idempotent}, {left_zero}))
+    base.accept(Implication(frozenset({idempotent}), frozenset({commutative})), ImplicationSource.UNCONFIRMED)
+    base.accept(Implication(frozenset({commutative}), frozenset({left_zero})), ImplicationSource.UNCONFIRMED)
+
+    save_results(base, equations, tmp_path, "test")
+
+    text = (tmp_path / "implications.txt").read_text()
+    assert "  Eq3 ==> Eq43; Eq43 ==> Eq4   (contradict F1)" in text
+    assert json.loads((tmp_path / "joint_conflicts.json").read_text()) == [
+        {"implications": [{"premise": [3], "conclusion": [43]}, {"premise": [43], "conclusion": [4]}],
+         "contradicts": ["F1"]}
+    ]
+    # Every record of implications.json is an implication.
+    assert all("premise" in r for r in json.loads((tmp_path / "implications.json").read_text()))
+
+
+def test_tentative_objects_are_saved_as_implications_rejected_tentatively(tmp_path):
+    from conceptual_exploration import Tentative
+
+    idempotent = Equation.parse("x = x * x", id=3)
+    commutative = Equation.parse("x * y = y * x", id=43)
+    equations = [idempotent, commutative]
+    base = ExplorationBase(attributes=equations)
+    open_ = Implication(frozenset({idempotent}), frozenset({commutative}))
+    base.add_tentative(open_, Tentative(open_))
+
+    save_results(base, equations, tmp_path, "test")
+
+    assert (tmp_path / "partial_context.cxt").read_text().splitlines()[2] == "0"
+    records = json.loads((tmp_path / "implications.json").read_text())
+    assert {"premise": [3], "conclusion": [43], "source": "tentatively rejected"} in records
+    assert "  Eq3 ==> Eq43" in (tmp_path / "implications.txt").read_text()

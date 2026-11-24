@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import glob
 import json
+import lzma
 import shutil
 import subprocess
 import sys
@@ -44,7 +45,7 @@ if str(REPO_ROOT / "src") not in sys.path:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from conceptual_exploration import Implication, Witness, report_every, simplified_rules
+from conceptual_exploration import Implication, Witness, report_every, simplified_implications
 from conceptual_exploration.core.context import PartialObject, reduce_objects
 from conceptual_exploration.exploration.base import ExplorationBase, ImplicationSource
 from conceptual_exploration.exploration.rounds import explore_in_rounds
@@ -54,6 +55,7 @@ from explorations.equational_theories.etp import (
     EtpLaws, EtpRefutation, ImplicationGraph, graph_background, graph_refutations, load_magmas,
 )
 from explorations.equational_theories.magma import ETP, Equation, Magma, MagmaExpert
+from explorations.equational_theories.excluded import ExcludingExpert, excluded_background, outside
 from explorations.equational_theories.vampire import FreeMagma, VampireExpert
 
 
@@ -85,14 +87,18 @@ def save_results(
     settings: str,
     refuted: Sequence[Implication[Equation]] = (),
     words: bool = False,
+    proofs: Sequence[dict] = (),
 ) -> None:
     """Write the implications found and the context of an exploration.
 
     implications.txt and implications.json list every implication found
-    with its source, the rejected implications, and the unconfirmed ones not
-    accepted because they would contradict a rejected one;
-    simplified_implications.txt lists the implications simplified into
-    rules for reading, as printed at the end of the exploration, after the
+    with its source, the rejected implications and, with `undecided="reject"`,
+    the implications rejected tentatively, for which the context has a
+    tentative object; implications.txt and joint_conflicts.json the sets of
+    unconfirmed implications that contradict an object or a rejected
+    implication only together, each minimal, with what it contradicts;
+    simplified_implications.txt lists the implications simplified for
+    reading, as printed at the end of the exploration, after the
     background simplified the same way, each followed by its images under
     the symmetries and with its provenance, and with each law written out,
     as a pair of words if `words` (for semigroups); magmas.json holds
@@ -100,11 +106,13 @@ def save_results(
     with their rows, which Vampire may have left partial; etp_refutations.json
     holds the objects standing for refutations of the ETP graph, and
     witnesses.json those standing for implications with one law in their
-    conclusion that the expert showed false without a counterexample; context.cxt
+    conclusion shown false without a counterexample, by the expert or, if
+    `derived`, by what is known; context.cxt
     (Burmeister format) holds every object whose row is complete, and
-    partial_context.cxt every object, in the same format with ? where it is
+    partial_context.cxt every object but the tentative ones, in the same format with ? where it is
     not known whether the object satisfies the equation. A dual image is
-    named after its original with ^op.
+    named after its original with ^op. proofs.jsonl.xz holds the expert's
+    `proofs`, if any, one JSON object a line.
     """
     directory.mkdir(parents=True, exist_ok=True)
     # Equations are identified by their id, or else by their name or text,
@@ -132,8 +140,8 @@ def save_results(
         if source is ImplicationSource.BACKGROUND:
             background.accept(implication, ImplicationSource.CONFIRMED)
 
-    # Each rule is followed by its images under the symmetries, other than
-    # itself, so that the file lists everything without applying them.
+    # Each simplified implication is followed by its images under the
+    # symmetries, other than itself, so that the file lists everything without applying them.
     suffix = lambda j: "^op" if len(base.mappings) == 1 else f"^{j + 1}"
     mapped_source = {
         ImplicationSource.BACKGROUND: "mapped background",
@@ -141,37 +149,38 @@ def save_results(
         ImplicationSource.UNCONFIRMED: "mapped unconfirmed",
     }
 
-    def listed(rules, tag, source=None):
+    def listed(simplified, tag, source=None):
         seen = set()
-        for k, rule in enumerate(rules, start=1):
-            own = source or rule.source
-            entries = [(f"{tag}{k}", rule.premise, rule.conclusion, own.value if own else "background")]
+        for k, implication in enumerate(simplified, start=1):
+            own = source or implication.source
+            entries = [(f"{tag}{k}", implication.premise, implication.conclusion,
+                        own.value if own else "background")]
             # Unconfirmed implications that the base does not map stand for themselves.
             mappings = base.mappings if base.map_unconfirmed or own is not ImplicationSource.UNCONFIRMED else ()
             for j, mapping in enumerate(mappings):
-                image = (frozenset(map(mapping, rule.premise)), frozenset(map(mapping, rule.conclusion)))
-                if image != (rule.premise, rule.conclusion):
+                image = (frozenset(map(mapping, implication.premise)), frozenset(map(mapping, implication.conclusion)))
+                if image != (implication.premise, implication.conclusion):
                     entries.append((f"{tag}{k}{suffix(j)}", *image, f"{mapped_source[own]} from [{tag}{k}]"))
             for name, premise, conclusion, provenance in entries:
-                text = f"{laws(premise)}  =>  {'everything' if rule.everything else laws(conclusion)}"
+                text = f"{laws(premise)}  =>  {'everything' if implication.everything else laws(conclusion)}"
                 if text not in seen:
                     seen.add(text)
                     yield f"[{name}] {text}   ({provenance})"
 
-    rules = simplified_rules(base)
-    background_rules = simplified_rules(background)
+    found = simplified_implications(base)
+    background_found = simplified_implications(background)
     lines = [
         f"The implications found by an exploration ({settings}), simplified for reading, each with "
-        "its provenance: premises and conclusions cut to what the symmetries and the other rules do "
-        "not give, and the rules then redundant dropped, each rule followed by its images under the "
-        "symmetries. The background rules entail the background, and all rules together everything "
-        "found.",
+        "its provenance: premises and conclusions cut to what the symmetries and the other "
+        "implications do not give, and the implications then redundant dropped, each followed by its "
+        "images under the symmetries. The simplified background implications entail the background, "
+        "and all of them together everything found.",
         "",
-        f"Background ({len(background_rules)} rules and their images):",
-        *listed(background_rules, "B", ImplicationSource.BACKGROUND),
+        f"Background ({len(background_found)} simplified implications and their images):",
+        *listed(background_found, "B", ImplicationSource.BACKGROUND),
         "",
-        f"Rules ({len(rules)} rules, as numbered in exploration.log, and their images):",
-        *listed(rules, ""),
+        f"Simplified implications ({len(found)}, as numbered in exploration.log, and their images):",
+        *listed(found, ""),
     ]
     (directory / "simplified_implications.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -184,10 +193,13 @@ def save_results(
         return {eq for eq in equations if mapping(eq) in laws}
 
     names: dict[object, str] = {}
+    object_names: dict[object, str] = {}  # by version
     magmas, free, etp, witnesses, rows = [], [], [], [], []  # rows: (name, positive, negative)
     kind = lambda o: ("F" if isinstance(o, FreeMagma) else "R" if isinstance(o, EtpRefutation)
                       else "W" if isinstance(o, Witness) else "M")
     for version, obj in base.context.objects.items():
+        if version in base.tentative_objects:
+            continue
         original = version.original
         prefix = kind(original)
         count = sum(1 for o in names if kind(o) == prefix)
@@ -196,6 +208,7 @@ def save_results(
         dual_of = name if version.version else None
         if version.version:
             name += "^op"
+        object_names[version] = name
         rows.append((name, obj.positive, obj.negative))
         if isinstance(original, FreeMagma):
             free.append({
@@ -206,7 +219,7 @@ def save_results(
             })
         elif isinstance(original, Witness):
             witnesses.append({
-                "name": name, "dual_of": dual_of,
+                "name": name, "dual_of": dual_of, "derived": original.derived,
                 "refutes": {"premise": ids(preimage(version, original.implication.premise)),
                             "conclusion": ids(preimage(version, original.implication.conclusion))},
                 "positive": ids(obj.positive),
@@ -243,6 +256,9 @@ def save_results(
         (directory / filename).write_text(
             "[\n" + ",\n".join("  " + json.dumps(e) for e in entries) + "\n]\n", encoding="utf-8"
         )
+    if proofs:
+        with lzma.open(directory / "proofs.jsonl.xz", "wt", encoding="utf-8") as file:
+            file.writelines(json.dumps(proof) + "\n" for proof in proofs)
 
     records, lines = [], []
     for idx, implication in enumerate(base.implications, start=1):
@@ -260,9 +276,10 @@ def save_results(
         "no counterexample in the searched sizes, or proved by Vampire; unconfirmed = neither",
         "refuted nor decided;",
         "mapped = dual of another implication, added when not already entailed; mapped unconfirmed",
-        "= dual of an unconfirmed implication. Rejected implications are shown false without a",
-        "counterexample known to violate their conclusion; conflicting ones are unconfirmed",
-        "implications not accepted because the theory would then entail a rejected one.",
+        "= dual of an unconfirmed implication. Rejected implications are shown false as a whole",
+        "without knowing which law of their conclusion fails; tentatively rejected ones are",
+        "undecided and taken to be false. Joint conflicts are minimal sets of unconfirmed",
+        "implications that contradict an object or a rejected implication only together.",
         "",
         "Equations:",
         *(f"  {label(eq)}: {eq.lhs} = {eq.rhs}" for eq in ordered),
@@ -276,13 +293,17 @@ def save_results(
         premise = sorted(implication.premise, key=order)
         conclusion = sorted(implication.conclusion, key=order)
         records.append({"premise": ids(premise), "conclusion": ids(conclusion), "source": "rejected"})
-    for implication, rejected in base.conflicts:
+    for implication in base.tentative_objects.values():
         records.append({"premise": ids(implication.premise), "conclusion": ids(implication.conclusion),
-                        "source": "conflicting",
-                        "contradicts": {"premise": ids(rejected.premise), "conclusion": ids(rejected.conclusion)}})
+                        "source": "tentatively rejected"})
+    conflicts = base.joint_conflicts()
+    pair = lambda i: {"premise": ids(i.premise), "conclusion": ids(i.conclusion)}
+    named = lambda c: object_names[c] if c in object_names else pair(c)
+    joint = [{"implications": [pair(i) for i in conflict.implications],
+              "contradicts": [named(c) for c in conflict.contradicted]} for conflict in conflicts]
     extra = []
     if refuted:
-        extra += ["", "Unconfirmed implications refuted by a later object, and dropped:"]
+        extra += ["", "Unconfirmed implications refuted by a later object or rejected implication, and dropped:"]
         extra += [f"  {', '.join(map(label, sorted(i.premise, key=order)))} ==> "
                   f"{', '.join(map(label, sorted(i.conclusion, key=order)))}"
                   for i in refuted]
@@ -291,15 +312,24 @@ def save_results(
     if base.rejected_implications:
         extra += ["", "Rejected implications:"]
         extra += [f"  {show(i)}" for i in base.rejected_implications]
-    if base.conflicts:
-        extra += ["", "Unconfirmed implications not accepted, contradicting a rejected one:"]
-        extra += [f"  {show(i)}   (contradicts {show(r)})" for i, r in base.conflicts]
+    if base.tentative_objects:
+        extra += ["", "Undecided implications rejected tentatively, still open:"]
+        extra += [f"  {show(i)}" for i in base.tentative_objects.values()]
+    if conflicts:
+        extra += ["", "Unconfirmed implications contradicting an object or a rejected implication only together:"]
+        for conflict in conflicts:
+            contradicted = ", ".join(object_names[c] if c in object_names else show(c) for c in conflict.contradicted)
+            extra += [f"  {'; '.join(map(show, conflict.implications))}   (contradict {contradicted})"]
     (directory / "implications.txt").write_text(
         "\n".join(header + lines + extra) + "\n", encoding="utf-8"
     )
     (directory / "implications.json").write_text(
         "[\n" + ",\n".join("  " + json.dumps(r) for r in records) + "\n]\n", encoding="utf-8"
     )
+    if joint:
+        (directory / "joint_conflicts.json").write_text(
+            "[\n" + ",\n".join("  " + json.dumps(r) for r in joint) + "\n]\n", encoding="utf-8"
+        )
 
 
 def load_free_magmas(path: str | Path, equations: Sequence[Equation]) -> list[PartialObject]:
@@ -360,6 +390,8 @@ def run_magma_exploration(
     map_unconfirmed: bool = True,
     axioms: Sequence[int | str] = (),
     background_files: Sequence[str | Path] = (),
+    undecided: str = "accept",
+    excluded: Sequence[int | str] = (),
 ):
     if (etp_graph is None) != (etp_equations is None):
         raise ValueError("The ETP graph needs the ETP's equations, and vice versa")
@@ -381,6 +413,8 @@ def run_magma_exploration(
     print(f"Equations File:           {Path(equations_path).name}")
     print(f"Duality Symmetry Enabled: {use_duality_symmetry}"
           f"{'' if map_unconfirmed or not use_duality_symmetry else ', duals of unconfirmed implications asked'}")
+    if undecided == "reject":
+        print("Undecided Implications:   rejected tentatively")
     if expert_kind == "vampire":
         print(
             f"Expert:                   Vampire, {vampire_prove_time_limit} s to prove{first_setting}, "
@@ -458,6 +492,21 @@ def run_magma_exploration(
             raise ValueError(f"Axioms not among the equations: {sorted(map(str, missing))}")
         background.append(Implication([], assumed))
         print(f"\nAssumed in Every Object:  {', '.join(eq.name or str(eq) for eq in assumed)}")
+    outside_of: list[Equation] = []
+    if excluded:
+        # Laws whose varieties are left out: see excluded.py.
+        ident = lambda eq: eq.id if eq.id is not None else eq.name or f"{eq.lhs} = {eq.rhs}"
+        wanted = {int(a) if str(a).isdigit() else a for a in excluded}
+        outside_of = [eq for eq in equations if ident(eq) in wanted]
+        missing = wanted - {ident(eq) for eq in outside_of}
+        if missing:
+            raise ValueError(f"Excluded laws not among the equations: {sorted(map(str, missing))}")
+        if use_duality_symmetry:
+            dual = ETP.get_duality_mapping(equations)
+            if any(dual(eq) not in outside_of for eq in outside_of):
+                raise ValueError("The excluded laws must contain the duals of their laws")
+        print(f"\nExcluded Varieties:       {', '.join(eq.name or str(eq) for eq in outside_of)}"
+              f" (every law follows from each of them)")
 
     # Set up duality mapping if symmetry is enabled; in semigroups, laws are
     # compared up to associativity.
@@ -467,7 +516,11 @@ def run_magma_exploration(
         raise ValueError("Truncated free semigroups need associativity among the axioms")
     mappings = []
     if use_duality_symmetry:
-        mappings.append(ETP.get_duality_mapping(equations, associative=associative))
+        mapping = ETP.get_duality_mapping(equations, associative=associative)
+        # An axiom whose dual does not hold would map to a false implication.
+        if any(mapping(eq) not in assumed for eq in assumed):
+            raise ValueError("The duals of the axioms are not all axioms: use --no-duality")
+        mappings.append(mapping)
 
     def vampire_expert() -> VampireExpert:
         return VampireExpert(
@@ -519,7 +572,26 @@ def run_magma_exploration(
         seeds = [PartialObject(m, *m.evaluate_all(equations)) for m in tables.values()]
         refutations = graph_refutations(equations, graph, laws) if etp_refutations else []
         free = [o for path in seed_free_magmas for o in load_free_magmas(path, equations)]
-        reduced = reduce_objects(seeds + refutations + free)
+        if assumed and refutations:
+            # A refutation stands for the free magma over its premise law,
+            # which satisfies the axioms only if that law implies them.
+            satisfying = [o for o in refutations if set(assumed) <= set(o.positive)]
+            print(f"Dropped {len(refutations) - len(satisfying)} of the {len(refutations)} refutations "
+                  f"of the ETP graph, whose premise does not imply the axioms.")
+            refutations = satisfying
+        if assumed and free:
+            # Only the free magmas known to satisfy the axioms are objects.
+            satisfying = [o for o in free if set(assumed) <= set(o.positive)]
+            print(f"Dropped {len(free) - len(satisfying)} of the {len(free)} free magmas to seed, "
+                  f"not known to satisfy the axioms.")
+            free = satisfying
+        objects = seeds + refutations + free
+        if outside_of:
+            objects = outside(objects, outside_of)
+            print(f"Dropped {len(seeds) + len(refutations) + len(free) - len(objects)} of the objects to seed, "
+                  f"which are not known to violate the excluded laws.")
+            free = [o for o in objects if isinstance(o.object, FreeMagma)]
+        reduced = reduce_objects(objects)
         kept = sum(isinstance(o.object, EtpRefutation) for o in reduced)
         kept_free = sum(isinstance(o.object, FreeMagma) for o in reduced)
         if seed_free_magmas:
@@ -543,16 +615,20 @@ def run_magma_exploration(
               f"resuming at its premise.")
 
     print("\nStarting Attribute Exploration...")
+    # The expert answers for all magmas; only the exploration takes the
+    # excluded laws to imply everything.
+    excluding = ExcludingExpert(expert, outside_of) if outside_of else None
     result = explore_in_rounds(
         equations,
-        expert,
-        background_implications=background,
+        excluding or expert,
+        background_implications=background + excluded_background(equations, outside_of),
         mappings=mappings,
         objects=reduced,
         evaluate_all=True,
         on_question=report_every(report_interval),
         on_resume=resumed,
         map_unconfirmed=map_unconfirmed,
+        undecided=undecided,
     )
     base, state = result.base, result.state
     state.questions_asked = result.questions_asked
@@ -569,19 +645,25 @@ def run_magma_exploration(
     print(f"Implications Found:           {len(base.implications.implications)}")
     print(f"Counterexamples Found:        {len(state.counterexamples)}")
     print(f"Rejected Implications:        {len(base.rejected_implications)}")
-    print(f"  Conflicting, Not Accepted:  {len(base.conflicts)}")
+    conflicts = base.joint_conflicts()
+    print(f"Joint Conflicts:              {len(conflicts)}")
+    if base.tentative_objects:
+        print(f"Rejected Tentatively:         {len(base.tentative_objects)}")
     print(f"Rounds:                       {rounds}")
     if isinstance(expert, (VampireExpert, CompletionExpert)):
         answers = ", ".join(f"{kind} {count}" for kind, count in expert.answers.most_common())
         print(f"Expert Answers:               {answers}")
+    if excluding is not None:
+        answers = ", ".join(f"{kind} {count}" for kind, count in sorted(excluding.answers.items())) or "none"
+        print(f"Answers about Excluded Laws:  {answers}")
 
-    # Display the implications found, simplified into rules for reading
-    rules = simplified_rules(base)
-    print(f"\nRules Found (Simplified, {len(rules)} rules):")
-    for idx, rule in enumerate(rules, start=1):
-        unconfirmed = rule.source is ImplicationSource.UNCONFIRMED
+    # Display the implications found, simplified for reading
+    found = simplified_implications(base)
+    print(f"\nSimplified Implications ({len(found)}):")
+    for idx, implication in enumerate(found, start=1):
+        unconfirmed = implication.source is ImplicationSource.UNCONFIRMED
         marker = "   [UNCONFIRMED]" if unconfirmed else ""
-        print(f"  [{idx}] {rule.format(lambda eq: eq.name or str(eq))}{marker}")
+        print(f"  [{idx}] {implication.format(lambda eq: eq.name or str(eq))}{marker}")
 
     if base.unconfirmed_implications and expert_kind in ("vampire", "completion"):
         print(
@@ -592,17 +674,22 @@ def run_magma_exploration(
             "\n  implication, so it remains unproved."
         )
     if refuted:
-        print("\nUnconfirmed Implications Refuted by a Later Object (and dropped):")
+        print("\nUnconfirmed Implications Refuted by a Later Object or Rejected Implication (and dropped):")
         for implication, name in refuted:
             print(f"  {implication}   (by {name})")
     if base.rejected_implications:
-        print("\nRejected Implications (shown false, but no known object violates the conclusion):")
+        print("\nRejected Implications (shown false as a whole, but no law of the conclusion known to fail):")
         for implication in base.rejected_implications:
             print(f"  {implication}")
-    if base.conflicts:
-        print("\nUnconfirmed Implications Not Accepted (they would contradict a rejected one):")
-        for implication, rejected in base.conflicts:
-            print(f"  {implication}   (contradicts {rejected})")
+    if base.tentative_objects:
+        print("\nUndecided Implications Rejected Tentatively (still open):")
+        for implication in base.tentative_objects.values():
+            print(f"  {implication}")
+    if conflicts:
+        print("\nUnconfirmed Implications Contradicting an Object or a Rejected Implication Only Together:")
+        for conflict in conflicts:
+            contradicted = ", ".join(str(c) for c in conflict.contradicted)
+            print(f"  {'; '.join(map(str, conflict.implications))}   (contradict {contradicted})")
     if base.unconfirmed_implications and expert_kind == "z3":
         print(
             "\n  [UNCONFIRMED] = no counterexample was found, but the solver ran out"
@@ -649,13 +736,17 @@ def run_magma_exploration(
             settings += " and its refutations as objects"
         if not map_unconfirmed:
             settings += ", duals of unconfirmed implications asked"
+        if undecided == "reject":
+            settings += ", undecided implications rejected tentatively"
         if background_order is not None:
             settings += (
                 f", background order {background_order}, transient order "
                 f"{background_transient_order or background_order}, premise size "
                 f"{background_premise_size or 'any'}"
             )
-        save_results(base, equations, Path(results_dir), settings, [i for i, _ in refuted], words=associative)
+        prover = expert.fallback if isinstance(expert, CompletionExpert) else expert
+        save_results(base, equations, Path(results_dir), settings, [i for i, _ in refuted], words=associative,
+                     proofs=getattr(prover, "proofs", ()))
         print(f"\nResults saved to {results_dir}.")
 
     return state, base
@@ -976,9 +1067,34 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--exclude",
+        nargs="+",
+        default=[],
+        metavar="LAW",
+        help=(
+            "Laws, by id or name, whose varieties are left out, such as 255 47: "
+            "each is taken to imply every law, so that no question about the "
+            "magmas satisfying one is asked, and the implications found are "
+            "exactly those whose premise implies none of them. The laws must "
+            "contain the duals of their laws. See excluded.py."
+        ),
+    )
+    parser.add_argument(
         "--no-duality",
         action="store_true",
         help="Do not use the duality symmetry, so that the equations need not be closed under duality.",
+    )
+    parser.add_argument(
+        "--undecided",
+        choices=["accept", "reject"],
+        default="accept",
+        help=(
+            "What becomes of what the expert leaves undecided: accept it as "
+            "unconfirmed (default), so that it steers the enumeration, or "
+            "reject each law of it tentatively, by an object standing for it "
+            "that only steers the enumeration, so that larger premises are "
+            "asked about."
+        ),
     )
     parser.add_argument(
         "--ask-unconfirmed-duals",
@@ -1158,7 +1274,9 @@ def main(argv: Sequence[str] | None = None) -> None:
                 etp_refutations=args.etp_refutations,
                 map_unconfirmed=not args.ask_unconfirmed_duals,
                 axioms=args.axiom,
+                excluded=args.exclude,
                 background_files=args.background,
+                undecided=args.undecided,
             )
         finally:
             sys.stdout = sys.__stdout__

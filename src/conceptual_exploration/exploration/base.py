@@ -6,7 +6,7 @@ from typing import TypeVar, Generic, Iterable
 from ..core.bitset import AttributeIndex, bits
 from ..core.context import PartialContext, PartialObject
 from ..core.implication import Implication
-from ..core.theory import ImplicationTheory
+from ..core.theory import ImplicationTheory, close_mask
 from ..core.truth import Truth
 
 A = TypeVar("A")
@@ -20,6 +20,27 @@ class VersionedObject(Generic[O]):
 
     def __str__(self) -> str:
         return f"{self.original}#{self.version}"
+
+
+@dataclass(frozen=True, slots=True)
+class JointConflict(Generic[O, A]):
+    """Unconfirmed implications that, with the trusted ones, contradict the
+    objects or rejected implications in `contradicted` only together: none
+    of them does on its own, and without any one of them the others do not
+    either. One of them is false, but which is not known."""
+
+    implications: tuple[Implication[A], ...]
+    contradicted: tuple[VersionedObject[O] | Implication[A], ...]
+
+
+class ObjectConflict(ValueError):
+    """The trusted implications contradict an object: they force on it the
+    `attributes` it is known to lack. `object` is its name in the context."""
+
+    def __init__(self, object, attributes):
+        self.object = object
+        self.attributes = attributes
+        super().__init__(f"Implications conflict with object {object}: {attributes}")
 
 
 class ImplicationSource(Enum):
@@ -51,16 +72,31 @@ class ExplorationBase(Generic[O, A]):
     Objects are completed only with the trusted implications: background,
     confirmed and their images. An unconfirmed implication may be false, and
     completing with it could put a false value into a row; it still takes part
-    in `implications` and so in choosing the questions. An object that turns
-    out to violate one is recorded in `refuted` rather than rejected. With
+    in `implications` and so in choosing the questions. With
     `map_unconfirmed` false, unconfirmed implications are not mapped until
     they are confirmed, so that their images are asked about in turn; an
     unconfirmed implication that the trusted ones come to entail, such as the
     image of a confirmed one, is then recorded as confirmed.
     `rejected_implications` collects the implications the expert showed false
-    without a counterexample. They are facts, and an unconfirmed implication
-    that would make the theory entail one of them is not accepted but
-    recorded in `conflicts`, together with the rejected implication.
+    as a whole without knowing which attribute of the conclusion fails. They
+    are facts, as the objects are.
+
+    Each unconfirmed implication, with its images if they are mapped, must
+    hold together with the trusted implications: it must not contradict an
+    object or entail a rejected implication. One that does is recorded in
+    `refuted`, with the object or the rejected implication, whenever an
+    object, a trusted implication or a rejected one comes in. Unconfirmed
+    implications that contradict an object or a rejected implication only
+    together are allowed: which of them is false is not known.
+
+    A tentative object (`add_tentative`) stands for an implication with a
+    single attribute in its conclusion that is undecided and taken to be
+    false. It takes part in the context closure, and so in choosing the
+    questions, but in nothing that needs facts: it is not mapped, and
+    neither shows a question false nor refutes an unconfirmed implication.
+    The trusted implications must not contradict it; if they come to, it is
+    recorded in `refuted` with the implication it stands for, which they
+    then entail.
     """
 
     def __init__(
@@ -91,11 +127,18 @@ class ExplorationBase(Generic[O, A]):
         # others, checked against every stored row.
         self._trusted = ImplicationTheory[A](index=self.index)
         self._untrusted: dict[Implication[A], tuple[int, int]] = {}
-        self.refuted: dict[Implication[A], VersionedObject[O]] = {}
+        # Each refuted unconfirmed implication (the one accepted, not an
+        # image), with the object or the rejected implication refuting it,
+        # and each refuted tentative object, with the implication it stands
+        # for.
+        self.refuted: dict[Implication[A] | VersionedObject[O], VersionedObject[O] | Implication[A]] = {}
+        # The tentative objects, each with the implication it stands for.
+        self._tentative: dict[VersionedObject[O], Implication[A]] = {}
+        # When each accepted implication and each tentative object was added.
+        self._added_at: dict[Implication[A] | VersionedObject[O], int] = {}
         # The implication each mapped image was mapped from.
         self._origins: dict[Implication[A], Implication[A]] = {}
         self.rejected_implications: list[Implication[A]] = []
-        self.conflicts: list[tuple[Implication[A], Implication[A]]] = []
         self._rows: dict[VersionedObject[O], tuple[int, int]] = {}
         # The objects sharing each distinct row. Many versions of an object
         # repeat a row under another name, and the context closure and the
@@ -105,8 +148,13 @@ class ExplorationBase(Generic[O, A]):
         # a bit, and each attribute (by position) a mask of the rows that
         # have it and of the rows that deny it.
         self._row_bits: dict[tuple[int, int], int] = {}
+        self._rows_by_bit: dict[int, tuple[int, int]] = {}
         self._next_row_bit = 1
         self._live_rows = 0
+        # The rows with an unknown attribute, and those of an object other
+        # than a tentative one.
+        self._partial_rows = 0
+        self._trusted_rows = 0
         self._rows_with: dict[int, int] = {}
         self._rows_without: dict[int, int] = {}
 
@@ -135,6 +183,13 @@ class ExplorationBase(Generic[O, A]):
             for implication in self.implications
             if self.implication_sources[implication] == ImplicationSource.UNCONFIRMED
         )
+
+    @property
+    def trusted_implications(self) -> ImplicationTheory[A]:
+        """The trusted implications: the background, the confirmed
+        implications and their images, those the objects are completed
+        with. Not to be modified."""
+        return self._trusted
 
     def accept(
             self,
@@ -165,13 +220,18 @@ class ExplorationBase(Generic[O, A]):
                     if origin == implication and self.implication_sources[image] is ImplicationSource.MAPPED_UNCONFIRMED:
                         self.implication_sources[image] = ImplicationSource.MAPPED
                 self._settle_untrusted()
+                self._check_untrusted_after_trusted()
             return
+        self._added_at[implication] = len(self._added_at)
         masks = self._add_implication(implication, source, trusted)
         added = self._add_mapped(*masks, trusted, implication) if trusted or self.map_unconfirmed else []
         if trusted:
             self._update([masks, *added])
             if not self.map_unconfirmed:
                 self._settle_untrusted()
+            self._check_untrusted_after_trusted()
+        else:
+            self._check_untrusted_implication(implication)
 
     def _settle_untrusted(self) -> None:
         """Trust the untrusted implications that the trusted ones entail.
@@ -192,36 +252,147 @@ class ExplorationBase(Generic[O, A]):
         return self.rejected_implications
 
     def reject(self, implication: Implication[A]) -> None:
-        """Record an implication shown false without a counterexample."""
-        if implication not in self.rejected_implications:
-            self.rejected_implications.append(implication)
+        """Record an implication shown false as a whole without a
+        counterexample."""
+        if implication in self.rejected_implications:
+            return
+        self.rejected_implications.append(implication)
+        masks = self._masks(implication)
+        for origin, group in self._untrusted_groups().items():
+            self._check_against_rejected(origin, group, implication, masks)
 
-    def contradicted(self, implication: Implication[A]) -> Implication[A] | None:
-        """A rejected implication that the theory would entail if it
-        accepted `implication` (with its images, if unconfirmed
-        implications are mapped), or None."""
-        premise = self.index.encode(implication.premise)
-        conclusion = self.index.encode(implication.conclusion)
-        extra = [(premise, conclusion)]
-        if self.map_unconfirmed:
-            extra += self.mapped_images(premise, conclusion)
+    def known_false(self, implication: Implication[A]) -> bool:
+        """Whether the trusted knowledge shows `implication` false; see
+        `known_false_mask`."""
+        return self.known_false_mask(*self._masks(implication))
 
-        def closure(mask: int) -> int:
-            while True:
-                mask = self.implications.closure_mask(mask)
-                grown = mask
-                for p, c in extra:
-                    if p & grown == p:
-                        grown |= c
-                if grown == mask:
-                    return mask
-                mask = grown
+    def known_false_mask(self, premise: int, conclusion: int) -> bool:
+        """Whether the implication, with its images and the trusted
+        implications, contradicts an object or entails a rejected
+        implication.
 
+        The images count whether or not unconfirmed implications are mapped:
+        an implication whose image is false is false itself. So does a
+        preimage of a rejected implication, which needs no check of its own:
+        if the implication entails one, applying the mapping shows that it
+        entails the rejected implication itself, the trusted implications and
+        the images being closed under the mappings.
+
+        Only the objects certainly having the premise of the implication or
+        of an image can be contradicted, and tentative ones do not count. A
+        complete one is closed under the trusted implications, so it is
+        contradicted only if one of these refutes it directly; a partial one
+        needs the closure.
+        """
+        extra = [(premise, conclusion), *self.mapped_images(premise, conclusion)]
+        for p, c in extra:
+            rows = self._rows_having(p) & self._trusted_rows
+            complete = rows & ~self._partial_rows
+            if complete and any(complete & self._rows_without.get(i, 0) for i in bits(c)):
+                return True
+            for position in bits(rows & self._partial_rows):
+                positive, negative = self._rows_by_bit[1 << position]
+                if self._closure_with(positive, extra) & negative:
+                    return True
         for rejected in self.rejected_implications:
-            target = self.index.encode(rejected.conclusion)
-            if closure(self.index.encode(rejected.premise)) & target == target:
-                return rejected
-        return None
+            p, c = self._masks(rejected)
+            if self._closure_with(p, extra) & c == c:
+                return True
+        return False
+
+    def joint_conflicts(self) -> list[JointConflict[O, A]]:
+        """The sets of unconfirmed implications that contradict an object or
+        a rejected implication only together, each with what it contradicts.
+
+        For each partial object and rejected implication that all
+        implications together contradict, the unconfirmed implications
+        (each with its images, if they are mapped) are dropped one at a
+        time, in the order they were accepted, as long as the rest still
+        contradict it; what is left is a minimal set. A complete object
+        contradicted by the implications together is refuted by one of
+        them, which `refuted` records instead. Objects or rejected
+        implications contradicted by the same set are reported together.
+        """
+        groups = self._untrusted_groups()
+        if not groups:
+            return []
+        order = {implication: n for n, implication in enumerate(self.implications.implications)}
+        origins = sorted(groups, key=lambda i: order.get(i, len(order)))
+
+        def minimal(contradicts) -> tuple[Implication[A], ...]:
+            kept = list(origins)
+            for origin in origins:
+                rest = [o for o in kept if o != origin]
+                if contradicts([masks for o in rest for masks in groups[o]]):
+                    kept = rest
+            return tuple(kept)
+
+        found: dict[tuple[Implication[A], ...], list] = {}
+        for position in bits(self._partial_rows & self._trusted_rows):
+            row = self._rows_by_bit[1 << position]
+            positive, negative = row
+            if self.implications.closure_mask(positive) & negative:
+                key = minimal(lambda extra: self._closure_with(positive, extra) & negative)
+                names = [n for n in self._names_by_row[row] if n not in self._tentative]
+                found.setdefault(key, []).append(next((n for n in names if n.version == 0), names[0]))
+        for rejected in self.rejected_implications:
+            premise, conclusion = self._masks(rejected)
+            if self.implications.closure_mask(premise) & conclusion == conclusion:
+                key = minimal(lambda extra: self._closure_with(premise, extra) & conclusion == conclusion)
+                found.setdefault(key, []).append(rejected)
+        return [JointConflict(key, tuple(contradicted)) for key, contradicted in found.items()]
+
+    def earliest_refuted(self) -> tuple[Implication[A] | VersionedObject[O], VersionedObject[O] | Implication[A]] | None:
+        """The refuted unconfirmed implication or tentative object added
+        first, with what refutes it, or None. Dropping it and the
+        unconfirmed implications and tentative objects added after it leaves
+        none refuted."""
+        if not self.refuted:
+            return None
+        item = min(self.refuted, key=self.added_at)
+        return item, self.refuted[item]
+
+    def added_at(self, item: Implication[A] | VersionedObject[O]) -> int:
+        """When an accepted implication or a tentative object was added,
+        counting from 0 over both."""
+        return self._added_at[item]
+
+    @property
+    def tentative_objects(self) -> dict[VersionedObject[O], Implication[A]]:
+        """The tentative objects, in the order they were added, each with the
+        implication it stands for."""
+        return dict(self._tentative)
+
+    def add_tentative(self, implication: Implication[A], name: O) -> None:
+        """Add a tentative object `name` standing for the undecided
+        `implication`, whose conclusion is a single attribute: it has the
+        premise and lacks that attribute. It is completed with the trusted
+        implications, but not mapped."""
+        version = VersionedObject(name, 0)
+        self._tentative[version] = implication
+        self._added_at[version] = len(self._added_at)
+        self._add_row(version, *self._masks(implication))
+
+    def _masks(self, implication: Implication[A]) -> tuple[int, int]:
+        return self.index.encode(implication.premise), self.index.encode(implication.conclusion)
+
+    def _closure_with(self, mask: int, extra: list[tuple[int, int]]) -> int:
+        """The closure of `mask` under the trusted implications and `extra`."""
+        while True:
+            mask = self._trusted.closure_mask(mask)
+            grown = close_mask(mask, extra)
+            if grown == mask:
+                return mask
+            mask = grown
+
+    def _rows_having(self, attributes: int) -> int:
+        """The bits of the rows certainly having `attributes`."""
+        rows = self._live_rows
+        for position in bits(attributes):
+            rows &= self._rows_with.get(position, 0)
+            if not rows:
+                break
+        return rows
 
     def origin(self, implication: Implication[A]) -> Implication[A]:
         """The implication accepted or given as background that `implication`
@@ -395,13 +566,21 @@ class ExplorationBase(Generic[O, A]):
             self._names_by_row[row] = {}
             self._register_row(row)
         self._names_by_row[row][name] = None
+        if name not in self._tentative:
+            self._trusted_rows |= self._row_bits[row]
+        if old is not None and old in self._names_by_row:
+            if all(n in self._tentative for n in self._names_by_row[old]):
+                self._trusted_rows &= ~self._row_bits[old]
 
     def _register_row(self, row: tuple[int, int]) -> None:
         bit = self._next_row_bit
         self._next_row_bit <<= 1
         self._row_bits[row] = bit
+        self._rows_by_bit[bit] = row
         self._live_rows |= bit
         positive, negative = row
+        if self._partial(positive, negative):
+            self._partial_rows |= bit
         for position in bits(positive):
             self._rows_with[position] = self._rows_with.get(position, 0) | bit
         for position in bits(negative):
@@ -409,7 +588,10 @@ class ExplorationBase(Generic[O, A]):
 
     def _forget_row(self, row: tuple[int, int]) -> None:
         bit = self._row_bits.pop(row)
+        del self._rows_by_bit[bit]
         self._live_rows &= ~bit
+        self._partial_rows &= ~bit
+        self._trusted_rows &= ~bit
         positive, negative = row
         for position in bits(positive):
             self._rows_with[position] &= ~bit
@@ -418,8 +600,9 @@ class ExplorationBase(Generic[O, A]):
 
     def _store(self, name: VersionedObject[O], row: tuple[int, int]) -> None:
         self._set_row(name, row)
-        for implication, masks in self._untrusted.items():
-            self._check_untrusted(implication, masks, name, *row)
+        if name not in self._tentative:
+            for origin, group in self._untrusted_groups().items():
+                self._check_against_row(origin, group, name, *row)
         obj = self.context.objects.get(name)
         if obj is None:
             self.context.add(
@@ -432,11 +615,9 @@ class ExplorationBase(Generic[O, A]):
     def context_closure_mask(self, attributes: int) -> int:
         """The attributes every object having `attributes` might have: the
         mask form of `context.closure`."""
-        rows = self._live_rows
-        for position in bits(attributes):
-            rows &= self._rows_with.get(position, 0)
-            if not rows:
-                return self.full_mask
+        rows = self._rows_having(attributes)
+        if not rows:
+            return self.full_mask
         result = self.full_mask
         for position, denying in self._rows_without.items():
             if denying & rows:
@@ -451,7 +632,9 @@ class ExplorationBase(Generic[O, A]):
         fires, and a complete object has no unknown attribute for the negative
         side to claim; such objects are left alone. A firing implication on a
         complete object can only be a conflict, which `_complete` reports.
-        Objects sharing a row are completed once, together.
+        Objects sharing a row are completed once, together. A conflict with
+        tentative objects alone refutes them instead, and leaves their row as
+        it is until the exploration resumes without them.
         """
         if not added:
             return
@@ -462,7 +645,14 @@ class ExplorationBase(Generic[O, A]):
             )
             if not fires and (positive | negative) & self.full_mask == self.full_mask:
                 continue
-            row = self._complete(positive, negative, next(iter(names)))
+            try:
+                row = self._complete(positive, negative, next(iter(names)))
+            except ValueError:
+                if not all(name in self._tentative for name in names):
+                    raise
+                for name in names:
+                    self.refuted.setdefault(name, self._tentative[name])
+                continue
             if row != (positive, negative):
                 for name in list(names):
                     self._store(name, row)
@@ -493,10 +683,7 @@ class ExplorationBase(Generic[O, A]):
         closure = self._trusted.closure_mask
         positive = closure(positive)
         if positive & negative:
-            raise ValueError(
-                f"Implications conflict with object {name}: "
-                f"{self.index.decode(positive & negative)}"
-            )
+            raise ObjectConflict(name, self.index.decode(positive & negative))
         changed = True
         while changed:
             changed = False
@@ -519,13 +706,76 @@ class ExplorationBase(Generic[O, A]):
         masks = self.implications.add(implication)
         if not trusted:
             self._untrusted[implication] = masks
-            for name, (positive, negative) in self._rows.items():
-                self._check_untrusted(implication, masks, name, positive, negative)
         else:
             self._trusted.add(implication)
         return masks
 
-    def _check_untrusted(self, implication, masks, name, positive: int, negative: int) -> None:
+    def _partial(self, positive: int, negative: int) -> bool:
+        return (positive | negative) & self.full_mask != self.full_mask
+
+    def _untrusted_groups(self) -> dict[Implication[A], list[tuple[int, int]]]:
+        """The masks of the untrusted implications, by the implication each
+        is or is an image of."""
+        groups: dict[Implication[A], list[tuple[int, int]]] = {}
+        for implication, masks in self._untrusted.items():
+            groups.setdefault(self.origin(implication), []).append(masks)
+        return groups
+
+    def _check_untrusted_implication(self, implication: Implication[A]) -> None:
+        """Check a newly accepted unconfirmed implication, with its images,
+        against every object and rejected implication."""
+        group = self._untrusted_groups().get(implication)
+        if group is None:
+            return
+        for row, names in self._names_by_row.items():
+            name = next((n for n in names if n not in self._tentative), None)
+            if name is not None:
+                self._check_against_row(implication, group, name, *row)
+        for rejected in self.rejected_implications:
+            self._check_against_rejected(implication, group, rejected, self._masks(rejected))
+
+    def _check_untrusted_after_trusted(self) -> None:
+        """Check the unconfirmed implications again after the trusted ones
+        grew.
+
+        A complete object is contradicted by an unconfirmed implication only
+        directly, whatever the trusted implications, so only the partial ones
+        are checked again, and only those that the whole theory contradicts,
+        since an unconfirmed implication contradicts no more with the
+        trusted ones than all implications do together.
+        """
+        if not self._untrusted:
+            return
+        groups = self._untrusted_groups()
+        for position in bits(self._partial_rows & self._trusted_rows):
+            row = self._rows_by_bit[1 << position]
+            if self.implications.closure_mask(row[0]) & row[1]:
+                name = next(n for n in self._names_by_row[row] if n not in self._tentative)
+                for origin, group in groups.items():
+                    self._check_against_row(origin, group, name, *row)
+        for rejected in self.rejected_implications:
+            masks = self._masks(rejected)
+            if self.implications.closure_mask(masks[0]) & masks[1] == masks[1]:
+                for origin, group in groups.items():
+                    self._check_against_rejected(origin, group, rejected, masks)
+
+    def _check_against_row(self, origin, group, name, positive: int, negative: int) -> None:
+        """Record `origin` as refuted by the object `name` if the unconfirmed
+        implications `group`, with the trusted ones, contradict its row. A
+        complete row, closed under the trusted implications, is contradicted
+        only if one of `group` refutes it directly."""
+        if origin in self.refuted or not any(p & positive == p for p, _ in group):
+            return
+        if self._partial(positive, negative):
+            contradicted = self._closure_with(positive, group) & negative
+        else:
+            contradicted = any(p & positive == p and c & negative for p, c in group)
+        if contradicted:
+            self.refuted[origin] = name
+
+    def _check_against_rejected(self, origin, group, rejected, masks) -> None:
+        """Record `origin` as refuted by `rejected` if the unconfirmed
+        implications `group`, with the trusted ones, entail it."""
         premise, conclusion = masks
-        if premise & positive == premise and conclusion & negative and implication not in self.refuted:
-            self.refuted[implication] = name
+        if origin not in self.refuted and self._closure_with(premise, group) & conclusion == conclusion:
+            self.refuted[origin] = rejected
