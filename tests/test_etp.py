@@ -209,3 +209,22 @@ def test_semigroup_representatives_are_closed_under_reversing_words():
     assert semigroup_representatives(laws, classes) == {
         1: [1], 2: [2, 3], 3: [2, 3], 4: [4, 5], 5: [4, 5],
     }
+
+
+def test_the_free_magma_over_each_law_has_the_row_the_graph_gives(etp):
+    from explorations.equational_theories.etp import graph_free_magmas
+    from explorations.equational_theories.vampire import FreeMagma
+
+    laws, graph = EtpLaws.load(etp[0]), ImplicationGraph.load(etp[1])
+    equations = [laws.law(n) for n in range(1, 6)]
+    objects = {next(iter(o.object.premise)): o for o in graph_free_magmas(equations, graph, laws)}
+    x_xy = laws.law(4)
+    assert isinstance(objects[x_xy].object, FreeMagma)
+    assert objects[x_xy].positive == {laws.law(1), laws.law(3), x_xy}
+    assert objects[x_xy].negative == {laws.law(2), laws.law(5)}
+    # x = y implies everything, so its free magma refutes nothing.
+    assert laws.law(2) not in objects
+    # It refutes every implication the graph refutes.
+    for o in graph_refutations(equations, graph, laws):
+        free = objects[laws.law(o.object.premise)]
+        assert laws.law(o.object.conclusion) in free.negative

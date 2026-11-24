@@ -52,7 +52,7 @@ from conceptual_exploration.exploration.rounds import explore_in_rounds
 from explorations.equational_theories.background import background_implications
 from explorations.equational_theories.completion import CompletionExpert
 from explorations.equational_theories.etp import (
-    EtpLaws, EtpRefutation, ImplicationGraph, graph_background, graph_refutations, load_magmas,
+    EtpLaws, EtpRefutation, ImplicationGraph, graph_background, graph_free_magmas, graph_refutations, load_magmas,
 )
 from explorations.equational_theories.magma import ETP, Equation, Magma, MagmaExpert
 from explorations.equational_theories.excluded import ExcludingExpert, excluded_background, outside
@@ -387,6 +387,7 @@ def run_magma_exploration(
     etp_graph: str | Path | None = None,
     etp_equations: str | Path | None = None,
     etp_refutations: bool = False,
+    etp_free_magmas: bool = False,
     map_unconfirmed: bool = True,
     axioms: Sequence[int | str] = (),
     background_files: Sequence[str | Path] = (),
@@ -397,6 +398,8 @@ def run_magma_exploration(
         raise ValueError("The ETP graph needs the ETP's equations, and vice versa")
     if etp_refutations and etp_graph is None:
         raise ValueError("The ETP's refutations need the ETP graph")
+    if etp_free_magmas and etp_graph is None:
+        raise ValueError("The ETP's free magmas need the ETP graph")
     row_setting = (
         "" if vampire_row_time_limit is None
         else f", {vampire_row_time_limit} s per other law of a free magma"
@@ -438,7 +441,7 @@ def run_magma_exploration(
             f"premise size {premise_bound}"
         )
     if etp_graph is not None:
-        print(f"ETP Implication Graph:    {etp_graph}{', refutations as objects' if etp_refutations else ''}")
+        print(f"ETP Implication Graph:    {etp_graph}{', refutations as objects' if etp_refutations else ''}{', free magmas of its laws as objects' if etp_free_magmas else ''}")
     if results_dir is not None:
         print(f"Results Directory:        {results_dir}")
     print("=" * 70)
@@ -557,7 +560,7 @@ def run_magma_exploration(
         added = expert.add_magmas(load_magmas(path))
         print(f"Seeded the expert with {added} magmas from {path}.")
     reduced = []
-    if seed_context or etp_refutations or seed_free_magmas:
+    if seed_context or etp_refutations or seed_free_magmas or etp_free_magmas:
         # Each table once, evaluated on every equation, and the refutations of
         # the ETP graph, reduced to the objects whose rows the others do not
         # already account for.
@@ -572,6 +575,10 @@ def run_magma_exploration(
         seeds = [PartialObject(m, *m.evaluate_all(equations)) for m in tables.values()]
         refutations = graph_refutations(equations, graph, laws) if etp_refutations else []
         free = [o for path in seed_free_magmas for o in load_free_magmas(path, equations)]
+        if etp_free_magmas:
+            from_graph = graph_free_magmas(equations, graph, laws)
+            print(f"Took {len(from_graph)} free magmas over single laws from the ETP graph.")
+            free += from_graph
         if assumed and refutations:
             # A refutation stands for the free magma over its premise law,
             # which satisfies the axioms only if that law implies them.
@@ -594,7 +601,7 @@ def run_magma_exploration(
         reduced = reduce_objects(objects)
         kept = sum(isinstance(o.object, EtpRefutation) for o in reduced)
         kept_free = sum(isinstance(o.object, FreeMagma) for o in reduced)
-        if seed_free_magmas:
+        if seed_free_magmas or etp_free_magmas:
             print(f"Seeded the context with {kept_free} of {len(free)} free magmas, the others being redundant.")
         if seed_context:
             print(
@@ -1107,6 +1114,18 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--etp-free-magmas",
+        action="store_true",
+        help=(
+            "Add to the context, for each equation, the free magma over it, "
+            "which satisfies exactly the equations it implies by the ETP graph. "
+            "These objects refute every implication between two equations that "
+            "the graph refutes, as --etp-refutations does, but with one object "
+            "per equation, known on every equation, which the exploration takes "
+            "far faster than the partial refutations; needs --etp-graph."
+        ),
+    )
+    parser.add_argument(
         "--etp-refutations",
         action="store_true",
         help=(
@@ -1227,6 +1246,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parse_arguments(parser, argv)
     if (args.etp_graph is None) != (args.etp_equations is None):
         parser.error("--etp-graph and --etp-equations go together")
+    if args.etp_free_magmas and args.etp_graph is None:
+        parser.error("--etp-free-magmas needs --etp-graph")
     if args.etp_refutations and args.etp_graph is None:
         parser.error("--etp-refutations needs --etp-graph")
     if not 1 <= args.min_search_size <= args.max_search_size:
@@ -1272,6 +1293,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 etp_graph=args.etp_graph,
                 etp_equations=args.etp_equations,
                 etp_refutations=args.etp_refutations,
+                etp_free_magmas=args.etp_free_magmas,
                 map_unconfirmed=not args.ask_unconfirmed_duals,
                 axioms=args.axiom,
                 excluded=args.exclude,

@@ -376,6 +376,33 @@ class ImplicationClosure:
         return self._cache[law]
 
 
+
+def graph_free_magmas(
+        equations: Sequence[Equation],
+        graph: ImplicationGraph,
+        laws: EtpLaws,
+) -> list[PartialObject]:
+    """For each of `equations` that the ETP lists and that does not imply all
+    others, the free magma over it, as an object known on every law the graph
+    decides from it: it satisfies exactly the laws that law implies.
+
+    It refutes every implication from the law that the graph refutes, so these
+    objects do all that the refutations of `graph_refutations` do, with one
+    object per law instead of one per refuted implication, and a row with
+    nothing left unknown, which makes them cheap for the exploration to take.
+    """
+    from explorations.equational_theories.vampire import FreeMagma
+
+    numbers = laws.identify(equations)
+    listed = [eq for eq in equations if eq in numbers]
+    objects = []
+    for a in listed:
+        positive = {eq for eq in listed if _implies(graph, numbers[a], numbers[eq])}
+        negative = {eq for eq in listed if _refutes(graph, numbers[a], numbers[eq])}
+        if negative:
+            objects.append(PartialObject(FreeMagma(frozenset([a])), positive, negative))
+    return objects
+
 def _implies(graph: ImplicationGraph, premise: int, conclusion: int) -> bool:
     return premise == conclusion or _decision(graph, premise, conclusion) is True
 
