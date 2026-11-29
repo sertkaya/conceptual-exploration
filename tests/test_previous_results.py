@@ -127,6 +127,34 @@ def test_the_proofs_of_a_vampire_log_are_carried_over(data, tmp_path):
         {"premise": ["x = (x * x)", "x = x"], "positive": [1, 3], "negative": [2, 4]}]
 
 
+
+def test_confirmed_answers_of_an_exclusion_log_need_the_laws_excluded_again(data, tmp_path):
+    # Excluding Eq2 there, Confirmed may mean only that the premise implies
+    # Eq2; an Unconfirmed answer's proved laws are proofs all the same.
+    new = tmp_path / "new.json"
+    etp.main([str(data[0]), "1", "2", "3", "4", "-o", str(new)])
+    log = tmp_path / "run.log"
+    log.write_text("\n".join([
+        "Expert:                   Vampire, 10 s to prove",
+        "Exploring 3 Equational Laws:",
+        "  - Eq1: x = x",
+        "  - Eq2: x = y",
+        "  - Eq3: x = (x * x)",
+        "  - Eq4: x = (x * y)",
+        "Excluded Varieties:       Eq2: x = y (every law follows from each of them)",
+        "Question 1: Eq1: x = x, Eq4: x = (x * y) -> Eq3: x = (x * x)",
+        "Confirmed",
+        "Question 2: Eq1: x = x, Eq3: x = (x * x) -> Eq2: x = y, Eq4: x = (x * y)",
+        "Unconfirmed; proved Eq1: x = x",
+        "",
+    ]))
+    args = [str(new), "--etp-equations", str(data[0]), "--graph", str(data[1]), "--logs", str(log)]
+    main(args + ["-o", str(tmp_path / "a")])
+    assert json.loads((tmp_path / "a" / "background.json").read_text()) == []
+    main(args + ["--excluded", "2", "-o", str(tmp_path / "b")])
+    assert json.loads((tmp_path / "b" / "background.json").read_text()) == [
+        {"premise": [1, 4], "conclusion": [3]}, {"premise": [1, 5], "conclusion": [3]}]
+
 def test_free_magmas_are_read_as_objects_known_on_their_laws(tmp_path):
     equations = [Equation.parse(s, id=k) for k, s in [(1, "x = x"), (3, "x = x * x"), (4, "x = x * y")]]
     path = tmp_path / "free.json"

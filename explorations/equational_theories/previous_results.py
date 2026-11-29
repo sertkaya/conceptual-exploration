@@ -21,7 +21,12 @@ equivalent to it, if there is one. OUTPUT_DIR then receives:
   confirmed and background; in logs whose expert is Vampire and that assume
   no axioms, the answers Confirmed and the laws an Unconfirmed answer
   proved), with their duals, wherever every law of the premise has an
-  equivalent among the new laws. The source mapped is not taken: results
+  equivalent among the new laws. A log of an exploration that excludes
+  varieties (Excluded Varieties) answers Confirmed also where the premise
+  only implies an excluded law (see excluded.py): its Confirmed answers are
+  taken only if --excluded names the laws equivalent to its excluded laws and
+  to their duals, the new exploration excluding them as well, for which they
+  then hold; the background is then valid only for such explorations. The source mapped is not taken: results
   written before duals of unconfirmed implications were labelled mapped
   unconfirmed give that label to them as well, and the duals of the proved
   implications are added anyway.
@@ -148,17 +153,22 @@ class Log:
                      for m in (re.match(r"  - Eq(\d+): (.*)$", l) for l in header) if m}
         expert = next((l for l in header if l.startswith("Expert:")), "")
         self.proofs = "Vampire" in expert and not any(l.startswith("Assumed in Every Object") for l in header)
+        # The laws whose varieties the exploration excluded.
+        excluded = next((l for l in header if l.startswith("Excluded Varieties:")), "")
+        self.excluded = [self.laws[int(n)] for n in re.findall(r"Eq(\d+):", excluded)]
 
     def _ids(self, text: str) -> list[Equation]:
         return [self.laws[int(n)] for n in re.findall(r"Eq(\d+):", text)]
 
-    def implications(self) -> Iterable[tuple[list[Equation], list[Equation]]]:
+    def implications(self, confirmed: bool = True) -> Iterable[tuple[list[Equation], list[Equation]]]:
+        """The implications proved, and with `confirmed` those answered
+        Confirmed, which an exclusion may not have proved."""
         for k, line in enumerate(self.lines):
             if not re.match(r"Question \d+: ", line) or " -> " not in line:
                 continue
             premise, conclusion = line.split(" -> ", 1)
             answer = self.lines[k + 1]
-            if answer == "Confirmed":
+            if answer == "Confirmed" and confirmed:
                 yield self._ids(premise.split(": ", 1)[1]), self._ids(conclusion)
             elif answer.startswith("Unconfirmed; proved") or answer.startswith("Open; proved"):
                 yield self._ids(premise.split(": ", 1)[1]), self._ids(answer)
@@ -195,6 +205,8 @@ def main(argv: Sequence[str] | None = None) -> None:
                         help="results whose implications are proofs over all magmas, with their laws")
     parser.add_argument("--logs", type=Path, nargs="*", default=[], metavar="LOG",
                         help="logs of explorations, possibly unfinished, whose magmas and proofs to take")
+    parser.add_argument("--excluded", nargs="*", type=int, default=[], metavar="ID",
+                        help="the laws, among the new ones, whose varieties the new exploration excludes")
     parser.add_argument("-o", "--output", type=Path, required=True, metavar="OUTPUT_DIR")
     args = parser.parse_args(argv)
 
@@ -269,7 +281,15 @@ def main(argv: Sequence[str] | None = None) -> None:
                 proved.append(([laws[n] for n in i["premise"]], [laws[n] for n in i["conclusion"]]))
     for path, log in zip(args.logs, logs):
         if log.proofs:
-            proved += log.implications()
+            # An excluded law is no proof, unless excluded again.
+            covered = all(m is not None and m.id in args.excluded
+                          for eq in log.excluded for m in (matcher.new_law(eq), matcher.dual(eq)))
+            if not covered:
+                print(f"Confirmed answers of {path} not taken: it excludes laws that --excluded does not.")
+            elif log.excluded:
+                print(f"Confirmed answers of {path} taken: the background holds only for explorations "
+                      f"that exclude the laws {sorted(args.excluded)}.")
+            proved += log.implications(confirmed=covered)
         else:
             print(f"Implications of {path} not taken: its expert is not Vampire, or it assumes axioms.")
     background: dict[frozenset, set] = {}
