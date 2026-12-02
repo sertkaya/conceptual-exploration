@@ -391,6 +391,7 @@ def run_magma_exploration(
     map_unconfirmed: bool = True,
     axioms: Sequence[int | str] = (),
     background_files: Sequence[str | Path] = (),
+    outside_background_files: Sequence[str | Path] = (),
     undecided: str = "accept",
     excluded: Sequence[int | str] = (),
 ):
@@ -398,6 +399,8 @@ def run_magma_exploration(
         raise ValueError("The ETP graph needs the ETP's equations, and vice versa")
     if etp_refutations and etp_graph is None:
         raise ValueError("The ETP's refutations need the ETP graph")
+    if outside_background_files and not excluded:
+        raise ValueError("A background outside the excluded varieties needs excluded laws")
     if etp_free_magmas and etp_graph is None:
         raise ValueError("The ETP's free magmas need the ETP graph")
     row_setting = (
@@ -468,22 +471,34 @@ def run_magma_exploration(
             f"\nTook {len(from_graph)} Background Implications from the ETP graph, "
             f"which lists {len(listed)} of the {len(equations)} equations."
         )
-    if background_files:
-        # Laws are identified as in implications.json: by id, or else by
-        # name or text.
-        ident = lambda eq: eq.id if eq.id is not None else eq.name or f"{eq.lhs} = {eq.rhs}"
-        by_ident = {ident(eq): eq for eq in equations}
-        for path in background_files:
-            entries = json.loads(Path(path).read_text(encoding="utf-8"))
-            unknown = {law for e in entries for law in e["premise"] + e["conclusion"]} - set(by_ident)
-            if unknown:
-                raise ValueError(f"Laws of {path} not among the equations: {sorted(map(str, unknown))[:5]}")
-            given = [
-                Implication([by_ident[law] for law in e["premise"]], [by_ident[law] for law in e["conclusion"]])
-                for e in entries
-            ]
-            background += given
-            print(f"\nTook {len(given)} Background Implications from {path}.")
+    # Laws are identified as in implications.json: by id, or else by name or
+    # text.
+    ident = lambda eq: eq.id if eq.id is not None else eq.name or f"{eq.lhs} = {eq.rhs}"
+    by_ident = {ident(eq): eq for eq in equations}
+
+    def read_background(path: str | Path) -> list[Implication[Equation]]:
+        entries = json.loads(Path(path).read_text(encoding="utf-8"))
+        unknown = {law for e in entries for law in e["premise"] + e["conclusion"]} - set(by_ident)
+        if unknown:
+            raise ValueError(f"Laws of {path} not among the equations: {sorted(map(str, unknown))[:5]}")
+        return [
+            Implication([by_ident[law] for law in e["premise"]], [by_ident[law] for law in e["conclusion"]])
+            for e in entries
+        ]
+
+    for path in background_files:
+        given = read_background(path)
+        background += given
+        print(f"\nTook {len(given)} Background Implications from {path}.")
+    # Implications that hold only outside the excluded varieties, such as the
+    # Confirmed answers of an exploration that excluded some of them: some
+    # are false for all magmas, so only the exploration takes them, not the
+    # expert, which answers for all magmas.
+    outside_background: list[Implication[Equation]] = []
+    for path in outside_background_files:
+        given = read_background(path)
+        outside_background += given
+        print(f"\nTook {len(given)} Background Implications outside the excluded varieties from {path}.")
     assumed = []
     if axioms:
         # Laws every object satisfies, such as associativity for semigroups.
@@ -628,7 +643,7 @@ def run_magma_exploration(
     result = explore_in_rounds(
         equations,
         excluding or expert,
-        background_implications=background + excluded_background(equations, outside_of),
+        background_implications=background + outside_background + excluded_background(equations, outside_of),
         mappings=mappings,
         objects=reduced,
         evaluate_all=True,
@@ -1040,6 +1055,21 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--outside-background",
+        type=Path,
+        nargs="+",
+        default=[],
+        metavar="PATH",
+        help=(
+            "Files of implications known to hold outside the varieties of the "
+            "--exclude laws, in the format of --background, such as the "
+            "background.json that previous_results.py harvests from the log of "
+            "an exploration that excluded laws: the exploration takes them as "
+            "background implications, the expert, which answers for all "
+            "magmas, does not."
+        ),
+    )
+    parser.add_argument(
         "--background-transient-order",
         type=int,
         default=None,
@@ -1298,6 +1328,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                 axioms=args.axiom,
                 excluded=args.exclude,
                 background_files=args.background,
+                outside_background_files=args.outside_background,
                 undecided=args.undecided,
             )
         finally:

@@ -141,3 +141,26 @@ def test_free_magmas_to_seed_are_kept_only_if_they_violate_every_excluded_law():
     known = PartialObject(FreeMagma(frozenset([P])), {P}, {Q, E1, E2})
     unknown = PartialObject(FreeMagma(frozenset([Q])), {Q}, {P, E1})
     assert outside([known, unknown], EXCLUDED) == [known]
+
+
+@pytest.mark.skipif(shutil.which("vampire") is None, reason="Vampire not installed")
+def test_a_background_outside_the_excluded_varieties_is_for_the_exploration_only(tmp_path):
+    # x = x * x implies Eq4, excluded, but not x * y = y * x: the implication
+    # holds outside the varieties only, and the closed sets stay the same.
+    path = tmp_path / "laws.json"
+    path.write_text(json.dumps([{"id": k, "equation": e} for k, e in enumerate(LAWS, start=1)]))
+    outside_background = tmp_path / "outside.json"
+    outside_background.write_text(json.dumps([{"premise": [3], "conclusion": [6]}]))
+    _, plain = run_magma_exploration(equations_path=path, expert_kind="vampire", report_interval=1000,
+                                     excluded=[4, 5])
+    _, seeded = run_magma_exploration(equations_path=path, expert_kind="vampire", report_interval=1000,
+                                      excluded=[4, 5], outside_background_files=[outside_background])
+    attributes = list(plain.attributes)
+    assert closed_sets(seeded.implications, attributes) == closed_sets(plain.implications, attributes)
+
+
+def test_a_background_outside_the_excluded_varieties_needs_excluded_laws(tmp_path):
+    path = tmp_path / "laws.json"
+    path.write_text(json.dumps([{"id": k, "equation": e} for k, e in enumerate(LAWS, start=1)]))
+    with pytest.raises(ValueError, match="excluded laws"):
+        run_magma_exploration(equations_path=path, report_interval=1000, outside_background_files=[path])

@@ -26,7 +26,9 @@ equivalent to it, if there is one. OUTPUT_DIR then receives:
   only implies an excluded law (see excluded.py): its Confirmed answers are
   taken only if --excluded names the laws equivalent to its excluded laws and
   to their duals, the new exploration excluding them as well, for which they
-  then hold; the background is then valid only for such explorations. The source mapped is not taken: results
+  then hold; the background is then valid only outside the excluded
+  varieties, and belongs to --outside-background, not --background, which
+  the expert takes as well. The source mapped is not taken: results
   written before duals of unconfirmed implications were labelled mapped
   unconfirmed give that label to them as well, and the duals of the proved
   implications are added anyway.
@@ -287,8 +289,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             if not covered:
                 print(f"Confirmed answers of {path} not taken: it excludes laws that --excluded does not.")
             elif log.excluded:
-                print(f"Confirmed answers of {path} taken: the background holds only for explorations "
-                      f"that exclude the laws {sorted(args.excluded)}.")
+                print(f"Confirmed answers of {path} taken: the background holds only outside the varieties "
+                      f"of the laws {sorted(args.excluded)}; give it with --outside-background.")
             proved += log.implications(confirmed=covered)
         else:
             print(f"Implications of {path} not taken: its expert is not Vampire, or it assumes axioms.")
